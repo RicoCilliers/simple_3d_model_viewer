@@ -1,8 +1,8 @@
 # Icon
 
-`icon-source.png` (1024×1024, with transparency) is the artwork. Everything else
-in here and in `src/WindowIconData.*` is generated from it by
-`tools/make_icon.ps1`.
+`icon-source.png` (1024×1024, with transparency) is the artwork, rendered from
+`icon_render.blend`. Everything else in here and in `src/WindowIconData.*` is
+generated from that PNG by `tools/make_icon.ps1`.
 
 The application uses two separate icons, because Windows has two separate
 places to show one:
@@ -23,6 +23,15 @@ The second one can't reuse the `.ico`: that would need an icon decoder at
 runtime, and linking one in just for this would defeat the point of the viewer
 (a single executable). Instead the same artwork is baked in as a 64×64 RGBA
 array and handed to `SDL_SetWindowIcon()` at startup.
+
+## Re-rendering the artwork
+
+`icon_render.blend` is the scene `icon-source.png` came from: Suzanne with a
+camera and lighting set up for a 1024×1024 Cycles render with a transparent
+film, so the PNG drops straight into the icon pipeline. Open it in Blender 5.1
+(the version that saved it), render, save the result over `icon-source.png` and
+rerun `tools/make_icon.ps1`. The scene is stored compressed, which is Blender's
+default and of no consequence -- it opens like any other `.blend`.
 
 ## Changing the icon
 

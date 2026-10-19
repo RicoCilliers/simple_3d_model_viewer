@@ -6,3 +6,4 @@
 *.mtl text
 *.png binary
 *.ico binary
+*.blend binary
