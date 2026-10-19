@@ -96,8 +96,11 @@ class ModelViewer: public Platform::Application {
 ModelViewer::ModelViewer(const Arguments& arguments):
     Platform::Application{arguments,
         /* Window properties and GL context properties are passed separately,
-           as they describe two different things */
-        Configuration{}.setTitle("Simple 3D Model Viewer").setSize({1280, 720}),
+           as they describe two different things. Resizable is what gives the
+           window a maximize button and drag handles -- without it SDL creates a
+           fixed-size window and the maximize button is disabled. */
+        Configuration{}.setTitle("Simple 3D Model Viewer").setSize({1280, 720})
+            .setWindowFlags(Configuration::WindowFlag::Resizable),
         /* 4x MSAA to smooth the silhouette of low-poly meshes */
         GLConfiguration{}.setSampleCount(4)}
 {
@@ -223,13 +226,25 @@ void ModelViewer::drawEvent() {
 
     /* No model loaded yet: keep clearing so the window doesn't show stale
        contents while it idles. A failed load of a new file keeps the previous
-       model, so this is only true before the first successful load. */
-    if(_meshData) {
-        /* Fixed 45° vertical FOV. The near/far planes only have to cover the
-           camera distance range plus the unit-sized model, not arbitrary scene
+       model, so this is only true before the first successful load. A zero-height
+       framebuffer (minimized window) is skipped as well, otherwise the aspect
+       ratio below would divide by zero. */
+    if(_meshData && _viewport.y() > 0) {
+        const Float aspectRatio = Vector2{_viewport}.aspectRatio();
+
+        /* Magnum's perspectiveProjection() expects the *horizontal* field of
+           view. A viewer wants a fixed *vertical* one instead: maximizing or
+           widening the window then keeps the model the same size and reveals
+           more to the sides, instead of cropping it top and bottom.
+           tan(h/2) = tan(v/2) * aspect, with the vertical FOV chosen so that
+           the default 16:9 window is framed exactly like the original fixed
+           45°-horizontal view. The near/far planes only have to cover the camera
+           distance range plus the unit-sized model, not arbitrary scene
            extents. */
-        const Matrix4 projection = Matrix4::perspectiveProjection(Deg{45.0f},
-            Vector2{_viewport}.aspectRatio(), 0.05f, 100.0f);
+        const Float tanHalfVerticalFov = Math::tan(Deg{22.5f})*720.0f/1280.0f;
+        const Matrix4 projection = Matrix4::perspectiveProjection(
+            Rad{2.0f*Math::atan(tanHalfVerticalFov*aspectRatio)},
+            aspectRatio, 0.05f, 100.0f);
         /* Camera sitting on +Z and looking at the origin: rotate the model
            first (azimuth around Y, then elevation around X), then push it away
            from the camera. Increasing the azimuth spins the model to the right,
