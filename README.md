@@ -5,7 +5,7 @@ window. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum
 (installed via [vcpkg](https://vcpkg.io)), SDL2, and a vendored
 [ufbx](https://github.com/ufbx/ufbx) for FBX.
 
-![the viewer showing model.obj](docs/screenshot.png)
+![the viewer showing test_geometry/model.obj](docs/screenshot.png)
 
 ## Controls
 
@@ -54,14 +54,14 @@ Without Ninja, drop `-G Ninja` and let CMake pick the Visual Studio generator.
 
 ## Running
 
-The executable looks for `model.obj` in the current working directory; a
-different file can be passed as the first argument. OBJ and FBX (binary or
-ASCII) are supported:
+Run the executable from the project root: with no arguments it loads
+`test_geometry/model.obj`, and any OBJ or FBX (binary or ASCII) file can be
+passed as the first argument instead:
 
 ```bat
-cd build && model_viewer.exe
-cd build && model_viewer.exe ..\some-other-model.obj
-cd build && model_viewer.exe D:\models\thing.fbx
+build\model_viewer.exe
+build\model_viewer.exe test_geometry\some-other-model.obj
+build\model_viewer.exe D:\models\thing.fbx
 ```
 
 If the file is missing or can't be parsed the window stays open (it does not
@@ -71,7 +71,11 @@ that fails to load leaves the current model untouched. The window title shows
 the loaded file.
 
 All required DLLs (SDL2, Magnum, Corrade) are copied next to the executable by
-the build, so it can be run straight from the build directory.
+the build. The default model path is relative to the *working directory*, so run
+the executable from the project root, or pass an explicit path.
+
+`test_geometry/` holds the sample models used for testing -- an OBJ and three FBX
+variants -- see `test_geometry/README.md`.
 
 ## Implementation notes
 
@@ -99,7 +103,8 @@ Magnum's `ObjImporter` plugin is *not* used, because it explicitly does not
 support polygons (quads etc.) -- see its
 [documentation](http://doc.magnum.graphics/magnum/classMagnum_1_1Trade_1_1ObjImporter.html):
 "Polygons (quads etc.) and material properties are currently not supported."
-Blender exports quads by default (the bundled `model.obj` is made of quads), so
+Blender exports quads by default (the bundled `test_geometry/model.obj` is made of
+quads), so
 the plugin returns no mesh for it. The built-in loader triangulates polygons
 with a triangle fan, generates smooth normals when the file has none, and
 produces a `Trade::MeshData` that is then uploaded with `MeshTools::compile()`.

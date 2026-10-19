@@ -188,11 +188,11 @@ ModelViewer::ModelViewer(const Arguments& arguments):
         .setShininess(60.0f);
 
     /* The model file can be passed as the first command-line argument; it
-       defaults to model.obj in the current working directory. Magnum parses and
-       removes its own --magnum-* options in the Application constructor and
-       compacts argc/argv, so anything left that doesn't look like an option is
-       the model path. */
-    std::string filename = "model.obj";
+       defaults to test_geometry/model.obj relative to the working directory.
+       Magnum parses and removes its own --magnum-* options in the Application
+       constructor and compacts argc/argv, so anything left that doesn't look
+       like an option is the model path. */
+    std::string filename = "test_geometry/model.obj";
     for(int i = 1; i != arguments.argc; ++i) {
         const std::string argument = arguments.argv[i];
         if(!argument.empty() && argument[0] != '-') {
