@@ -8,12 +8,14 @@
         mouse wheel                  zoom
 
     Plus, viewer-specific:
-        drop an .obj file            load / replace the model
+        drop an .obj/.fbx file       load / replace the model
         Esc                          quit
 */
 
+#include "FbxLoader.h"
 #include "ObjLoader.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -59,6 +61,22 @@ constexpr Float DragZoomStep = 1.01f;
 /** Closest and farthest the camera may get to the point it orbits */
 constexpr Float MinDistance = 0.1f;
 constexpr Float MaxDistance = 100.0f;
+
+/** @brief Lowercase extension of @p filename, including the dot
+ *
+ * Returns an empty string if the file name has no extension. Dots in directory
+ * names are ignored.
+ */
+std::string lowercaseExtension(const std::string& filename) {
+    const std::size_t slash = filename.find_last_of("/\\");
+    const std::size_t dot = filename.find_last_of('.');
+    if(dot == std::string::npos || (slash != std::string::npos && dot < slash)) return {};
+
+    std::string extension = filename.substr(dot);
+    for(char& c: extension)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    return extension;
+}
 
 /** Tangent of half of the fixed vertical field of view used by the projection.
     Magnum takes a horizontal FOV, so drawEvent() derives it from this; the pan
@@ -195,7 +213,11 @@ bool ModelViewer::loadModel(const std::string& filename) {
     /* Failures are reported through @p error instead of exceptions so that a
        bad file can be rejected without touching the currently shown model */
     std::string error;
-    Containers::Optional<Trade::MeshData> meshData = ObjLoader::loadObj(filename, error);
+    /* Pick the loader by extension; anything that isn't .fbx goes through the
+       OBJ loader, so extensionless files keep working as before */
+    Containers::Optional<Trade::MeshData> meshData =
+        lowercaseExtension(filename) == ".fbx" ?
+            FbxLoader::loadFbx(filename, error) : ObjLoader::loadObj(filename, error);
     if(!meshData) {
         Debug{} << error.c_str();
         return false;

@@ -1,8 +1,9 @@
 # Simple 3D model viewer
 
-A minimal C++ OpenGL viewer that displays a single Wavefront `.obj` file in a
+A minimal C++ OpenGL viewer that displays a single `.obj` or `.fbx` file in a
 window. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum.graphics)
-(installed via [vcpkg](https://vcpkg.io)) and SDL2.
+(installed via [vcpkg](https://vcpkg.io)), SDL2, and [Assimp](https://github.com/assimp/assimp)
+for FBX.
 
 ![the viewer showing model.obj](docs/screenshot.png)
 
@@ -27,6 +28,8 @@ Everything is taken from the vcpkg installation at `C:/dev/vcpkg`
 * `corrade` (`utility`, `containers`)
 * `magnum` (`gl`, `sdl2application`, `shaders`, `trade`, `meshtools`)
 * `sdl2` (pulled in by the Magnum `sdl2application` feature)
+* `assimp` (reads FBX; the viewer links it directly instead of going through
+  Magnum's AssimpImporter plugin)
 
 Nothing else is needed -- the CMake project does not install anything and does
 not download anything.
@@ -49,20 +52,23 @@ Without Ninja, drop `-G Ninja` and let CMake pick the Visual Studio generator.
 ## Running
 
 The executable looks for `model.obj` in the current working directory; a
-different file can be passed as the first argument:
+different file can be passed as the first argument. OBJ and FBX (binary or
+ASCII) are supported:
 
 ```bat
 cd build && model_viewer.exe
 cd build && model_viewer.exe ..\some-other-model.obj
+cd build && model_viewer.exe D:\models\thing.fbx
 ```
 
 If the file is missing or can't be parsed the window stays open (it does not
-exit) and waits -- drag an `.obj` file from Explorer onto it to load it. Dropping
-another file replaces the current model and re-frames it; a file that fails to
-load leaves the current model untouched. The window title shows the loaded file.
+exit) and waits -- drag an `.obj` or `.fbx` file from Explorer onto it to load
+it. Dropping another file replaces the current model and re-frames it; a file
+that fails to load leaves the current model untouched. The window title shows
+the loaded file.
 
-All required DLLs (SDL2, Magnum, Corrade) are copied next to the executable by
-the build, so it can be run straight from the build directory.
+All required DLLs (SDL2, Magnum, Corrade, Assimp) are copied next to the
+executable by the build, so it can be run straight from the build directory.
 
 ## Implementation notes
 
@@ -73,6 +79,16 @@ the build, so it can be run straight from the build directory.
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader.
+* `src/FbxLoader.{h,cpp}` -- FBX support through Assimp, linked directly rather
+  than through Magnum's AssimpImporter plugin: Magnum 2020.06 has no native FBX
+  reader, and that plugin lives in a separate vcpkg port and needs its DLL
+  deployed next to the executable. Assimp triangulates, welds duplicate vertices
+  and bakes the node hierarchy into the vertices, so every mesh of the file can
+  be merged into one `Trade::MeshData` and drawn by the existing single-mesh
+  renderer. Meshes without normals get smooth ones; the up axis is normalised by
+  Assimp, so Y-up and Z-up files both come out upright. Materials, skinning and
+  animation are ignored, and FBX UVs are passed through unchanged (their V axis
+  runs top-down, unlike OBJ's).
 
 Magnum's `ObjImporter` plugin is *not* used, because it explicitly does not
 support polygons (quads etc.) -- see its

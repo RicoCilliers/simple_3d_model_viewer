@@ -17,9 +17,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 #
 find_package(Corrade REQUIRED Utility)
 find_package(Magnum REQUIRED GL MeshTools Shaders Sdl2Application Trade)
+find_package(assimp CONFIG REQUIRED)
 
 add_executable(model_viewer
     src/main.cpp
+    src/FbxLoader.cpp
     src/ObjLoader.cpp)
 
 target_link_libraries(model_viewer PRIVATE
@@ -28,7 +30,8 @@ target_link_libraries(model_viewer PRIVATE
     Magnum::MeshTools
     Magnum::Shaders
     Magnum::Sdl2Application
-    Magnum::Trade)
+    Magnum::Trade
+    assimp::assimp)
 
 # The shared libraries of everything the executable links against (SDL2, Magnum,
 # Corrade, ...) are copied next to the executable so it can be run straight from
