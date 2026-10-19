@@ -1,0 +1,7 @@
+# Store text files with LF in the repository regardless of the working tree,
+# so diffs stay clean when the project is opened on another platform.
+* text=auto
+
+*.obj text
+*.mtl text
+*.png binary
