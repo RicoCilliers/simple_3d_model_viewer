@@ -1,13 +1,13 @@
 #include "FbxLoader.h"
 
 #include <cstring>
+#include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
-#include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
+#include <ufbx.h>
 
 #include <Corrade/Containers/Array.h>
 #include <Corrade/Containers/ArrayView.h>
@@ -20,14 +20,18 @@
 /*
     Pipeline:
 
-    1. let Assimp parse the file, triangulate it and bake the node hierarchy
-       into the vertices, so every mesh ends up in one common space,
-    2. copy all meshes one after another into flat position/normal/UV/index
-       arrays, generating smooth normals for meshes that have none,
-    3. pack everything into a Trade::MeshData the same way ObjLoader does.
+    1. load the file with ufbx, asking for a Y-up right-handed scene and for
+       normals to be generated where the file has none,
+    2. iterate the scene's nodes rather than its meshes, so a mesh instanced by
+       several nodes is emitted once per instance with that node's transform
+       baked in,
+    3. flatten every mesh into shared position/normal/UV/index arrays, welding
+       corners that agree on all three attributes,
+    4. pack everything into a Trade::MeshData, the same way ObjLoader does.
 
     FBX is a scene format, but this viewer draws a single mesh with a fixed
-    material, so the scene is flattened rather than kept as a hierarchy.
+    material, so the scene is flattened instead of kept as a hierarchy.
+    Materials, skinning and animation are ignored.
 */
 
 using namespace Magnum;
@@ -36,58 +40,28 @@ namespace FbxLoader {
 
 namespace {
 
-Vector3 position(const aiVector3D& v) {
+Vector3 vector3(const ufbx_vec3& v) {
     return Vector3{v.x, v.y, v.z};
 }
 
-/** @brief Smooth normals for a mesh that doesn't provide any
- *
- * Face normals are accumulated per vertex and normalized, so vertices shared
- * between triangles end up with an averaged normal. Deliberately not normalized
- * while accumulating so bigger triangles contribute more.
- */
-std::vector<Vector3> generateNormals(const aiMesh& mesh) {
-    std::vector<Vector3> normals(mesh.mNumVertices, Vector3{0.0f});
-    for(unsigned int i = 0; i != mesh.mNumFaces; ++i) {
-        const aiFace& face = mesh.mFaces[i];
-        /* Triangles for a triangulated mesh, but handle any polygon */
-        for(unsigned int j = 2; j < face.mNumIndices; ++j) {
-            const unsigned int ia = face.mIndices[0],
-                ib = face.mIndices[j - 1],
-                ic = face.mIndices[j];
-            const Vector3 normal = Math::cross(position(mesh.mVertices[ib]) - position(mesh.mVertices[ia]),
-                                               position(mesh.mVertices[ic]) - position(mesh.mVertices[ia]));
-            normals[ia] += normal;
-            normals[ib] += normal;
-            normals[ic] += normal;
-        }
-    }
-
-    for(Vector3& normal: normals) {
-        /* Degenerate triangles leave a zero-length sum; avoid dividing by zero */
-        const Float length = normal.length();
-        normal = length > 0.0f ? normal/length : Vector3::zAxis();
-    }
-
-    return normals;
+Vector2 vector2(const ufbx_vec2& v) {
+    return Vector2{v.x, v.y};
 }
 
 }  // namespace
 
 Containers::Optional<Trade::MeshData> loadFbx(const std::string& filename, std::string& error) {
-    Assimp::Importer importer;
+    ufbx_load_opts options{};
+    /* Y-up right-handed, like the OBJ path and the viewer's camera expect --
+       without this a Z-up FBX arrives lying on its side. Missing normals are
+       generated so every mesh has them. */
+    options.target_axes = ufbx_axes_right_handed_y_up;
+    options.generate_missing_normals = true;
 
-    /* Triangulate, weld identical vertices, and bake node transforms into the
-       vertices so all meshes share one space and can be merged. Assimp keeps
-       the right-handed CCW convention Magnum expects, so no axis flipping. */
-    const aiScene* scene = importer.ReadFile(filename,
-        aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_PreTransformVertices);
+    ufbx_error loadError;
+    ufbx_scene* scene = ufbx_load_file(filename.c_str(), &options, &loadError);
     if(!scene) {
-        error = "Cannot load " + filename + ": " + importer.GetErrorString();
-        return {};
-    }
-    if(scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) {
-        error = "Incomplete scene in " + filename + ": " + importer.GetErrorString();
+        error = "Cannot load " + filename + ": " + loadError.description.data;
         return {};
     }
 
@@ -97,58 +71,76 @@ Containers::Optional<Trade::MeshData> loadFbx(const std::string& filename, std::
     std::vector<UnsignedInt> indices;
     bool hasTextureCoordinates = false;
 
-    for(unsigned int m = 0; m != scene->mNumMeshes; ++m) {
-        const aiMesh& mesh = *scene->mMeshes[m];
-        if(!mesh.mNumVertices) continue;
+    /* Nodes, not meshes: a mesh instanced by several nodes is emitted once per
+       instance, each with that node's transform baked in. */
+    for(std::size_t n = 0; n != scene->nodes.count; ++n) {
+        const ufbx_node* node = scene->nodes.data[n];
+        const ufbx_mesh* mesh = node->mesh;
+        if(!mesh || !mesh->num_indices) continue;
 
-        const UnsignedInt firstVertex = positions.size();
+        /* Weld corners that agree on position, normal and UV. ufbx gives each
+           attribute its own value index, so those three make a stable key --
+           the same trick the OBJ loader uses with its parsed indices. */
+        std::map<std::tuple<UnsignedInt, UnsignedInt, UnsignedInt>, UnsignedInt> unique;
+        std::vector<UnsignedInt> faceVertexToVertex(mesh->num_indices);
+        for(std::size_t i = 0; i != mesh->num_indices; ++i) {
+            const std::tuple<UnsignedInt, UnsignedInt, UnsignedInt> key{
+                mesh->vertex_position.indices.data[i],
+                mesh->vertex_normal.exists ? mesh->vertex_normal.indices.data[i] : 0u,
+                mesh->vertex_uv.exists ? mesh->vertex_uv.indices.data[i] : 0u};
+            auto found = unique.find(key);
+            if(found == unique.end()) {
+                found = unique.emplace(key, UnsignedInt(positions.size())).first;
 
-        /* Positions */
-        positions.reserve(positions.size() + mesh.mNumVertices);
-        for(unsigned int i = 0; i != mesh.mNumVertices; ++i)
-            positions.push_back(position(mesh.mVertices[i]));
+                /* Bake the node transform, so every mesh ends up in one space */
+                positions.push_back(vector3(ufbx_transform_position(&node->geometry_to_world,
+                    ufbx_get_vertex_vec3(&mesh->vertex_position, i))));
 
-        /* Normals: copied as-is, or generated for a mesh that has none */
-        if(mesh.mNormals) {
-            normals.reserve(normals.size() + mesh.mNumVertices);
-            for(unsigned int i = 0; i != mesh.mNumVertices; ++i)
-                normals.push_back(position(mesh.mNormals[i]));
-        } else {
-            const std::vector<Vector3> generated = generateNormals(mesh);
-            normals.insert(normals.end(), generated.begin(), generated.end());
+                /* generate_missing_normals guarantees normals exist; the
+                   fallback just keeps a malformed file from crashing */
+                const Vector3 normal = mesh->vertex_normal.exists ?
+                    vector3(ufbx_transform_direction(&node->geometry_to_world,
+                        ufbx_get_vertex_vec3(&mesh->vertex_normal, i))) : Vector3::zAxis();
+                const Float length = normal.length();
+                normals.push_back(length > 0.0f ? normal/length : Vector3::zAxis());
+
+                /* Only UV channel 0 is read. Meshes without UVs get zeros, and
+                   the attribute is emitted if any mesh has them at all. FBX
+                   stores V top-down while the OBJ loader passes it through
+                   unchanged, so the two formats' UVs are mirrored relative to
+                   each other -- it only matters once textures are used. */
+                if(mesh->vertex_uv.exists) {
+                    hasTextureCoordinates = true;
+                    textureCoordinates.push_back(vector2(ufbx_get_vertex_vec2(&mesh->vertex_uv, i)));
+                } else {
+                    textureCoordinates.push_back(Vector2{0.0f});
+                }
+            }
+
+            faceVertexToVertex[i] = found->second;
         }
 
-        /* Texture coordinates: only UV channel 0 is read; meshes without them
-           get zeros, and the attribute is emitted if any mesh has them at all.
-           Note FBX stores V top-down while the OBJ loader passes it through
-           unchanged, so the two formats' UVs are vertically mirrored relative
-           to each other -- it only matters once textures are actually used. */
-        if(mesh.HasTextureCoords(0)) {
-            hasTextureCoordinates = true;
-            textureCoordinates.reserve(textureCoordinates.size() + mesh.mNumVertices);
-            for(unsigned int i = 0; i != mesh.mNumVertices; ++i) {
-                const aiVector3D& uv = mesh.mTextureCoords[0][i];
-                textureCoordinates.push_back(Vector2{uv.x, uv.y});
-            }
-        } else {
-            textureCoordinates.insert(textureCoordinates.end(), mesh.mNumVertices, Vector2{0.0f});
-        }
-
-        /* Indices, fan-triangulated if Assimp handed us polygons anyway */
-        for(unsigned int i = 0; i != mesh.mNumFaces; ++i) {
-            const aiFace& face = mesh.mFaces[i];
-            for(unsigned int j = 2; j < face.mNumIndices; ++j) {
-                indices.push_back(firstVertex + face.mIndices[0]);
-                indices.push_back(firstVertex + face.mIndices[j - 1]);
-                indices.push_back(firstVertex + face.mIndices[j]);
-            }
+        /* Triangulate; ufbx splits quads along the shorter diagonal and copes
+           with concave polygons, unlike a naive fan. It writes absolute
+           face-vertex indices for this mesh, which the table above maps to the
+           merged vertex list. */
+        std::vector<uint32_t> triangles(Math::max<std::size_t>(mesh->max_face_triangles*3, 3));
+        for(std::size_t f = 0; f != mesh->faces.count; ++f) {
+            const uint32_t triangleCount = ufbx_triangulate_face(
+                triangles.data(), triangles.size(), mesh, mesh->faces.data[f]);
+            for(std::size_t t = 0; t != std::size_t(triangleCount)*3; ++t)
+                indices.push_back(faceVertexToVertex[triangles[t]]);
         }
     }
 
     if(indices.empty()) {
+        ufbx_free_scene(scene);
         error = "No meshes found in " + filename;
         return {};
     }
+
+    /* Nothing below reads from the ufbx scene anymore */
+    ufbx_free_scene(scene);
 
     /* Pack the attributes into a single vertex buffer exactly like ObjLoader
        does: positions first, then normals, then optionally texture coordinates.

@@ -2,8 +2,8 @@
 
 A minimal C++ OpenGL viewer that displays a single `.obj` or `.fbx` file in a
 window. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum.graphics)
-(installed via [vcpkg](https://vcpkg.io)), SDL2, and [Assimp](https://github.com/assimp/assimp)
-for FBX.
+(installed via [vcpkg](https://vcpkg.io)), SDL2, and a vendored
+[ufbx](https://github.com/ufbx/ufbx) for FBX.
 
 ![the viewer showing model.obj](docs/screenshot.png)
 
@@ -28,8 +28,11 @@ Everything is taken from the vcpkg installation at `C:/dev/vcpkg`
 * `corrade` (`utility`, `containers`)
 * `magnum` (`gl`, `sdl2application`, `shaders`, `trade`, `meshtools`)
 * `sdl2` (pulled in by the Magnum `sdl2application` feature)
-* `assimp` (reads FBX; the viewer links it directly instead of going through
-  Magnum's AssimpImporter plugin)
+
+FBX is read by [ufbx](https://github.com/ufbx/ufbx), which is vendored as a
+single C file in `third_party/ufbx` (MIT or public domain) -- no vcpkg package
+and no extra DLL. See `third_party/README.md` for the pinned version and how to
+update it.
 
 Nothing else is needed -- the CMake project does not install anything and does
 not download anything.
@@ -67,8 +70,8 @@ it. Dropping another file replaces the current model and re-frames it; a file
 that fails to load leaves the current model untouched. The window title shows
 the loaded file.
 
-All required DLLs (SDL2, Magnum, Corrade, Assimp) are copied next to the
-executable by the build, so it can be run straight from the build directory.
+All required DLLs (SDL2, Magnum, Corrade) are copied next to the executable by
+the build, so it can be run straight from the build directory.
 
 ## Implementation notes
 
@@ -79,16 +82,18 @@ executable by the build, so it can be run straight from the build directory.
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader.
-* `src/FbxLoader.{h,cpp}` -- FBX support through Assimp, linked directly rather
-  than through Magnum's AssimpImporter plugin: Magnum 2020.06 has no native FBX
-  reader, and that plugin lives in a separate vcpkg port and needs its DLL
-  deployed next to the executable. Assimp triangulates, welds duplicate vertices
-  and bakes the node hierarchy into the vertices, so every mesh of the file can
-  be merged into one `Trade::MeshData` and drawn by the existing single-mesh
-  renderer. Meshes without normals get smooth ones; the up axis is normalised by
-  Assimp, so Y-up and Z-up files both come out upright. Materials, skinning and
-  animation are ignored, and FBX UVs are passed through unchanged (their V axis
-  runs top-down, unlike OBJ's).
+* `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
+  [ufbx](https://github.com/ufbx/ufbx) single-file loader. Magnum 2020.06 has no
+  native FBX reader (its plugin lives in a separate vcpkg port and needs DLLs
+  deployed), so ufbx is compiled straight into the executable instead. The
+  loader walks the scene's *nodes* rather than its meshes, baking each node
+  transform into the vertices, so a mesh instanced by several nodes is emitted
+  once per instance and every mesh can be merged into one `Trade::MeshData` for
+  the existing single-mesh renderer. Load options ask for a Y-up right-handed
+  scene (so Z-up files arrive upright) with generated normals where a file has
+  none; polygons are triangulated with ufbx's helper, which also handles quads
+  and concave faces. Materials, skinning and animation are ignored, and FBX UVs
+  are passed through unchanged (their V axis runs top-down, unlike OBJ's).
 
 Magnum's `ObjImporter` plugin is *not* used, because it explicitly does not
 support polygons (quads etc.) -- see its
