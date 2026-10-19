@@ -8,13 +8,16 @@ window. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum
 
 ## Controls
 
-| Input             | Action                          |
-| ----------------- | ------------------------------- |
-| drag & drop       | load / replace the model        |
-| left mouse drag   | orbit the model                 |
-| mouse wheel       | zoom                            |
-| `R`               | reset the camera                |
-| `Esc`             | quit                            |
+Navigation follows Blender's default keymap:
+
+| Input                     | Action                   |
+| ------------------------- | ------------------------ |
+| middle mouse drag         | orbit                    |
+| shift + middle mouse drag | pan                      |
+| ctrl + middle mouse drag  | zoom                     |
+| mouse wheel               | zoom, 1.2x per notch     |
+| drag & drop               | load / replace the model |
+| `Esc`                     | quit                     |
 
 ## Dependencies
 
@@ -63,8 +66,10 @@ the build, so it can be run straight from the build directory.
 
 ## Implementation notes
 
-* `src/main.cpp` -- the application: SDL2 window, Phong-shaded mesh, orbit
-  camera, model centering/scaling. File drops are handled by overriding
+* `src/main.cpp` -- the application: SDL2 window, Phong-shaded mesh,
+  Blender-style navigation (middle button orbit, shift+middle pan, ctrl+middle
+  zoom; the drag mode is latched when the button goes down, like Blender),
+  model centering/scaling. File drops are handled by overriding
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader.

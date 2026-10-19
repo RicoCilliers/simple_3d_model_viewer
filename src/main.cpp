@@ -1,16 +1,20 @@
 /*
     Simple 3D model viewer -- displays a single .obj file in a window.
 
-    Controls:
-        drop an .obj file       load it
-        left mouse button drag  orbit
-        mouse wheel             zoom
-        R                       reset the camera
-        Esc                     quit
+    Navigation follows Blender's default keymap:
+        middle mouse button drag     orbit
+        shift + middle mouse button  pan
+        ctrl + middle mouse button   zoom
+        mouse wheel                  zoom
+
+    Plus, viewer-specific:
+        drop an .obj file            load / replace the model
+        Esc                          quit
 */
 
 #include "ObjLoader.h"
 
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -24,6 +28,7 @@
 #include <Magnum/GL/Renderer.h>
 #include <Magnum/Math/Color.h>
 #include <Magnum/Math/Functions.h>
+#include <Magnum/Math/Matrix3.h>
 #include <Magnum/Math/Matrix4.h>
 #include <Magnum/Math/Vector2.h>
 #include <Magnum/MeshTools/Compile.h>
@@ -39,6 +44,29 @@ using namespace Magnum;
 
 namespace {
 
+/* Camera tuning, matching Blender's feel */
+
+/** Degrees of orbit per pixel of middle-button drag. Blender's turntable orbit
+    turns roughly once per window width, which is ~0.3°/px at 1280 px. */
+constexpr Float OrbitDegreesPerPixel = 0.3f;
+
+/** Zoom factor per mouse wheel notch, matching Blender's 1.2x per step */
+constexpr Float WheelZoomStep = 1.2f;
+
+/** Zoom factor per pixel of a Ctrl+middle-button drag */
+constexpr Float DragZoomStep = 1.01f;
+
+/** Closest and farthest the camera may get to the point it orbits */
+constexpr Float MinDistance = 0.1f;
+constexpr Float MaxDistance = 100.0f;
+
+/** Tangent of half of the fixed vertical field of view used by the projection.
+    Magnum takes a horizontal FOV, so drawEvent() derives it from this; the pan
+    code needs it too to convert pixels into world units. */
+Float tanHalfVerticalFov() {
+    return Math::tan(Deg{22.5f})*720.0f/1280.0f;
+}
+
 /**
  * @brief Model viewer application
  *
@@ -51,9 +79,16 @@ class ModelViewer: public Platform::Application {
         explicit ModelViewer(const Arguments& arguments);
 
     private:
+        /** What a middle-button drag is currently doing. Like Blender, the mode
+            is picked when the button goes down and kept until it's released, so
+            pressing Shift mid-drag doesn't turn an orbit into a pan. */
+        enum class DragMode: UnsignedByte { None, Orbit, Pan, Zoom };
+
         void drawEvent() override;
         void viewportEvent(ViewportEvent& event) override;
         void keyPressEvent(KeyEvent& event) override;
+        void mousePressEvent(MouseEvent& event) override;
+        void mouseReleaseEvent(MouseEvent& event) override;
         void mouseMoveEvent(MouseMoveEvent& event) override;
         void mouseScrollEvent(MouseScrollEvent& event) override;
         /* Magnum 2020.06 has no drop event, so raw SDL events are handled here.
@@ -85,12 +120,21 @@ class ModelViewer: public Platform::Application {
             very first frame is correct even if no event arrived yet. */
         Vector2i _viewport{1280, 720};
 
-        /** Camera as a point on the +Z axis looking at the origin, expressed as
-            a rotation of the model around it (in degrees) plus a distance from
-            it. A successful load and the reset key restore these defaults. */
+        /** Camera: a point on the +Z axis looking at @ref _target, rotated
+            around it by azimuth (Y) and elevation (X) in degrees, and pushed
+            back from it by the distance. Loading a model restores these. */
         Float _azimuth = 35.0f;
         Float _elevation = 20.0f;
         Float _distance = 3.0f;
+
+        /** Point the camera orbits around and looks at, in the same space as
+            the model after @ref _model is applied (the model sits at the
+            origin). Shift+drag moves it, so panning then orbiting keeps the new
+            point centered. */
+        Vector3 _target{0.0f};
+
+        /** Middle-button drag in progress, if any */
+        DragMode _dragMode = DragMode::None;
 };
 
 ModelViewer::ModelViewer(const Arguments& arguments):
@@ -199,10 +243,11 @@ bool ModelViewer::loadModel(const std::string& filename) {
        flag used by drawEvent() */
     _meshData = std::move(meshData);
 
-    /* Frame the new model with the default camera */
+    /* Frame the new model with the default camera, looking at the origin again */
     _azimuth = 35.0f;
     _elevation = 20.0f;
     _distance = 3.0f;
+    _target = Vector3{0.0f};
 
     /* The title takes UTF-8, which is also what SDL gives us for dropped files */
     setWindowTitle("Simple 3D Model Viewer - " + filename);
@@ -241,16 +286,18 @@ void ModelViewer::drawEvent() {
            45°-horizontal view. The near/far planes only have to cover the camera
            distance range plus the unit-sized model, not arbitrary scene
            extents. */
-        const Float tanHalfVerticalFov = Math::tan(Deg{22.5f})*720.0f/1280.0f;
+        const Float tanHalfFov = tanHalfVerticalFov();
         const Matrix4 projection = Matrix4::perspectiveProjection(
-            Rad{2.0f*Math::atan(tanHalfVerticalFov*aspectRatio)},
+            Rad{2.0f*Math::atan(tanHalfFov*aspectRatio)},
             aspectRatio, 0.05f, 100.0f);
-        /* Camera sitting on +Z and looking at the origin: rotate the model
-           first (azimuth around Y, then elevation around X), then push it away
-           from the camera. Increasing the azimuth spins the model to the right,
-           which is what a rightward drag should do. */
+        /* Camera sitting on +Z, looking at the orbit target: shift the world by
+           the pan offset first, rotate it (azimuth around Y, then elevation
+           around X), then push it away from the camera. Increasing the azimuth
+           spins the model to the right, which is what a rightward MMB drag
+           should do. */
         const Matrix4 view = Matrix4::translation(Vector3::zAxis(-_distance))*
-            Matrix4::rotationX(Deg{_elevation})*Matrix4::rotationY(Deg{_azimuth});
+            Matrix4::rotationX(Deg{_elevation})*Matrix4::rotationY(Deg{_azimuth})*
+            Matrix4::translation(-_target);
         /* view * model is also the space the light positions were set in */
         const Matrix4 transformation = view*_model;
 
@@ -278,12 +325,6 @@ void ModelViewer::viewportEvent(ViewportEvent& event) {
 void ModelViewer::keyPressEvent(KeyEvent& event) {
     if(event.key() == KeyEvent::Key::Esc) {
         exit(0);
-    } else if(event.key() == KeyEvent::Key::R) {
-        /* Must stay in sync with the defaults in loadModel() */
-        _azimuth = 35.0f;
-        _elevation = 20.0f;
-        _distance = 3.0f;
-        redraw();
     } else {
         /* Not our key -- leave the event unaccepted for anything else that
            might be listening */
@@ -293,17 +334,72 @@ void ModelViewer::keyPressEvent(KeyEvent& event) {
     event.setAccepted();
 }
 
-void ModelViewer::mouseMoveEvent(MouseMoveEvent& event) {
-    /* Only orbit while the left button is held, so merely moving the mouse over
-       the window doesn't spin the model */
-    if(!(event.buttons() & MouseMoveEvent::Button::Left)) return;
+void ModelViewer::mousePressEvent(MouseEvent& event) {
+    /* Only the middle button navigates, and only it starts a drag. The modifier
+       pressed at this moment decides what the drag will do for its whole
+       duration. */
+    if(event.button() != MouseEvent::Button::Middle) return;
 
-    /* relativePosition() is in pixels, so this is 0.5° per pixel. Elevation is
-       clamped to ±89° so dragging past the top/bottom stops there instead of
-       continuing into an upside-down view. */
+    const InputEvent::Modifiers modifiers = event.modifiers();
+    if(modifiers & InputEvent::Modifier::Shift)
+        _dragMode = DragMode::Pan;
+    else if(modifiers & InputEvent::Modifier::Ctrl)
+        _dragMode = DragMode::Zoom;
+    else
+        _dragMode = DragMode::Orbit;
+
+    event.setAccepted();
+}
+
+void ModelViewer::mouseReleaseEvent(MouseEvent& event) {
+    if(event.button() != MouseEvent::Button::Middle) return;
+
+    _dragMode = DragMode::None;
+    event.setAccepted();
+}
+
+void ModelViewer::mouseMoveEvent(MouseMoveEvent& event) {
+    if(_dragMode == DragMode::None) return;
+
+    /* Defensive: if the button was released outside the window, the release
+       event never reached us -- stop dragging instead of navigating forever */
+    if(!(event.buttons() & MouseMoveEvent::Button::Middle)) {
+        _dragMode = DragMode::None;
+        return;
+    }
+
     const Vector2 delta = Vector2{event.relativePosition()};
-    _azimuth += delta.x()*0.5f;
-    _elevation = Math::clamp(_elevation + delta.y()*0.5f, -89.0f, 89.0f);
+    switch(_dragMode) {
+        case DragMode::Orbit:
+            /* Elevation is clamped just short of the poles so dragging past the
+               top/bottom stops there instead of continuing into an upside-down
+               view */
+            _azimuth += delta.x()*OrbitDegreesPerPixel;
+            _elevation = Math::clamp(_elevation + delta.y()*OrbitDegreesPerPixel, -89.0f, 89.0f);
+            break;
+
+        case DragMode::Pan: {
+            /* Move the orbit target so the model follows the cursor 1:1. Pixels
+               are converted to world units at the target's depth, then rotated
+               from camera space to world space with the inverse (transpose) of
+               the camera rotation. */
+            const Matrix3 rotation = (Matrix4::rotationX(Deg{_elevation})*
+                Matrix4::rotationY(Deg{_azimuth})).rotationScaling();
+            const Float worldUnitsPerPixel = 2.0f*_distance*tanHalfVerticalFov()/_viewport.y();
+            const Vector3 right = rotation.transposed()*Vector3::xAxis();
+            const Vector3 up = rotation.transposed()*Vector3::yAxis();
+            _target += (right*(-delta.x()) + up*delta.y())*worldUnitsPerPixel;
+        } break;
+
+        case DragMode::Zoom:
+            /* Dragging up (negative y) zooms in */
+            _distance = Math::clamp(_distance*std::pow(DragZoomStep, delta.y()),
+                MinDistance, MaxDistance);
+            break;
+
+        case DragMode::None:
+            break; /* handled above */
+    }
 
     redraw();
     event.setAccepted();
@@ -312,10 +408,10 @@ void ModelViewer::mouseMoveEvent(MouseMoveEvent& event) {
 void ModelViewer::mouseScrollEvent(MouseScrollEvent& event) {
     if(!event.offset().y()) return;
 
-    /* Multiplicative zoom, so one wheel notch always changes the distance by
-       the same fraction instead of a fixed step. Clamped to keep the model in
-       a usable size range. */
-    _distance = Math::clamp(_distance*(1.0f - event.offset().y()*0.1f), 0.6f, 30.0f);
+    /* One notch is a 1.2x step, like Blender; scrolling up (positive y) zooms
+       in. Exponential so fractional or multi-notch deltas behave sensibly. */
+    _distance = Math::clamp(_distance*std::pow(WheelZoomStep, -event.offset().y()),
+        MinDistance, MaxDistance);
 
     redraw();
     event.setAccepted();
