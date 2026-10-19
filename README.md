@@ -98,6 +98,12 @@ variants -- see `test_geometry/README.md`.
   none; polygons are triangulated with ufbx's helper, which also handles quads
   and concave faces. Materials, skinning and animation are ignored, and FBX UVs
   are passed through unchanged (their V axis runs top-down, unlike OBJ's).
+* `resources/` -- the application icon. `icon-source.png` is the artwork;
+  `viewer.ico` (compiled into the executable by `viewer.rc`, which is what
+  Explorer and shortcuts show) and `src/WindowIconData.{h,cpp}` (the same
+  picture as a pixel array, set on the window for the title bar, Alt+Tab and
+  taskbar) are generated from it by `tools/make_icon.ps1`. See
+  `resources/README.md` for how to replace it.
 
 Magnum's `ObjImporter` plugin is *not* used, because it explicitly does not
 support polygons (quads etc.) -- see its

@@ -1,0 +1,11 @@
+/* Windows resource script. The icon ends up inside model_viewer.exe, which is
+   what Explorer, shortcuts, the pinned taskbar entry and the "open with"
+   dialog show. The icon of the running window is set from code instead, see
+   src/main.cpp and src/WindowIconData.cpp.
+
+   ID 1 is the lowest, so this is the group Windows picks as the application
+   icon if the executable ever gets a second one. */
+
+#define IDI_VIEWER 1
+
+IDI_VIEWER ICON "viewer.ico"

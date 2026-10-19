@@ -14,6 +14,7 @@
 
 #include "FbxLoader.h"
 #include "ObjLoader.h"
+#include "WindowIconData.h"
 
 #include <cctype>
 #include <cmath>
@@ -83,6 +84,37 @@ std::string lowercaseExtension(const std::string& filename) {
     code needs it too to convert pixels into world units. */
 Float tanHalfVerticalFov() {
     return Math::tan(Deg{22.5f})*720.0f/1280.0f;
+}
+
+/**
+ * @brief Sets the icon of the window
+ *
+ * Covers the title bar, Alt+Tab and the taskbar entry of the running app. The
+ * icon Explorer shows for the executable itself is a separate thing: that one
+ * is a Windows resource compiled into the binary, see resources/viewer.rc.
+ *
+ * Magnum 2020.06's Sdl2Application::setWindowIcon() flips the image into a view
+ * with a negative stride and passes that to
+ * SDL_CreateRGBSurfaceWithFormatFrom(), which SDL 2.30 and newer reject as an
+ * invalid pitch -- the icon then silently never reaches the window. Building
+ * the surface here from the same pixels with a regular, positive stride does
+ * the same job on any SDL version.
+ */
+void applyWindowIcon(SDL_Window* window) {
+    /* SDL_PIXELFORMAT_ABGR8888 is RGBA in memory on little-endian machines,
+       i.e. exactly the byte order WindowIconData holds */
+    SDL_Surface* icon = SDL_CreateRGBSurfaceWithFormatFrom(
+        const_cast<unsigned char*>(WindowIconData::Pixels),
+        WindowIconData::Size, WindowIconData::Size, 32, WindowIconData::Size*4,
+        SDL_PIXELFORMAT_ABGR8888);
+    if(!icon) {
+        Warning{} << "cannot create the window icon:" << SDL_GetError();
+        return;
+    }
+
+    /* SDL_SetWindowIcon() copies the pixels, so the surface can go right away */
+    SDL_SetWindowIcon(window, icon);
+    SDL_FreeSurface(icon);
 }
 
 /**
@@ -166,6 +198,11 @@ ModelViewer::ModelViewer(const Arguments& arguments):
         /* 4x MSAA to smooth the silhouette of low-poly meshes */
         GLConfiguration{}.setSampleCount(4)}
 {
+    /* Title bar, Alt+Tab and taskbar icon; the icon that Explorer shows for the
+       .exe itself can't be set from code, that one is a Windows resource, see
+       resources/viewer.rc. */
+    applyWindowIcon(window());
+
     /* Without a depth test the triangles would be drawn in file order, with
        the ones further away sometimes covering the closer ones */
     GL::Renderer::enable(GL::Renderer::Feature::DepthTest);

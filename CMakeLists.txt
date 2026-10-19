@@ -36,7 +36,19 @@ endif()
 add_executable(model_viewer
     src/main.cpp
     src/FbxLoader.cpp
-    src/ObjLoader.cpp)
+    src/ObjLoader.cpp
+    src/WindowIconData.cpp)
+
+# Two kinds of icon, see resources/README.md: the runtime window icon comes from
+# the C++ array in src/WindowIconData.cpp, while the icon of the executable file
+# itself has to be compiled into it as a Windows resource.
+if(WIN32)
+    enable_language(RC)
+    # rc.exe resolves "viewer.ico" inside the script against the working
+    # directory, which is the build directory, so point it at resources/
+    string(APPEND CMAKE_RC_FLAGS " /I\"${CMAKE_CURRENT_SOURCE_DIR}/resources\"")
+    target_sources(model_viewer PRIVATE resources/viewer.rc)
+endif()
 
 target_link_libraries(model_viewer PRIVATE
     Corrade::Utility
