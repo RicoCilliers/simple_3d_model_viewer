@@ -48,6 +48,11 @@ if(WIN32)
     # directory, which is the build directory, so point it at resources/
     string(APPEND CMAKE_RC_FLAGS " /I\"${CMAKE_CURRENT_SOURCE_DIR}/resources\"")
     target_sources(model_viewer PRIVATE resources/viewer.rc)
+    # rc.exe reads viewer.ico by name, which CMake can't see, so without this a
+    # regenerated icon wouldn't trigger a rebuild and the executable would keep
+    # the old one
+    set_source_files_properties(resources/viewer.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/viewer.ico")
 endif()
 
 target_link_libraries(model_viewer PRIVATE
