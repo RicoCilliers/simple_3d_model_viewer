@@ -13,15 +13,15 @@ needed to build or run the viewer.
 ## Benchmarking the OBJ loader
 
 ```bat
-:: 1. test files, ~190 MB, into bench\ (gitignored)
+:: 1. test files, ~190 MB, into test_geometry\ (gitignored)
 python tools\make_bench_obj.py
 
-:: 2. optional: one real Blender export, bench\suzanne_subd4.obj
+:: 2. optional: one real Blender export, test_geometry\suzanne_subd4.obj
 blender --background --python tools\make_bench_blend.py
 
 :: 3. build and run
 cmake --build build
-build\obj_loader_bench.exe bench\grid_1m_quads.obj 1
+build\obj_loader_bench.exe test_geometry\grid_1m_quads.obj 1
 ```
 
 It prints the fastest of N loads, the throughput, the vertex and index counts,
@@ -29,7 +29,7 @@ a hash over every attribute byte and the index buffer, and the peak working set
 of the process:
 
 ```
-bench\grid_1m_quads.obj  167.4 MB  1822.1 ms  91.9 MB/s  v=1002001  i=6000000  337237be29473e89  peak=318 MB
+test_geometry\grid_1m_quads.obj  167.4 MB  717.1 ms  233.4 MB/s  v=1002001  i=6000000  337237be29473e89  peak=173 MB
 ```
 
 **The hash is the useful part.** A loader rewrite has to produce the same mesh,
@@ -83,8 +83,8 @@ would take another ~50 MB off the 2M case.
 The 2M and scan cases are not part of the default file set; they were made with
 
 ```bat
-python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_grid('bench/grid_2m_quads.obj', 1414)"
-python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_scan('bench/scan_2m_tris.obj', 2000000)"
+python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_grid('test_geometry/grid_2m_quads.obj', 1414)"
+python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_scan('test_geometry/scan_2m_tris.obj', 2000000)"
 ```
 
 `write_scan()` writes disconnected triangles with no UVs, normals or shared

@@ -3,7 +3,7 @@
 Everything is written with fixed-point formatting and newline-only line
 endings, so the files are byte-stable across runs and easy to compare.
 
-    python tools/make_bench_obj.py [output-dir]      # default: bench/
+    python tools/make_bench_obj.py [output-dir]      # default: test_geometry/
 
 Produces:
 
@@ -12,8 +12,8 @@ Produces:
     grid_1m_quads.obj     1000 x 1000 quads                   (167.4 MB)
     tris_100k.obj         ~317 x 317 quads as triangles, v only (7.0 MB)
 
-The output directory is gitignored; `tools/make_bench_blend.py` adds a realistic
-Blender export on top of these.
+The files are gitignored (see the note in `test_geometry/README.md`);
+`tools/make_bench_blend.py` adds a realistic Blender export on top of these.
 """
 
 import math
@@ -155,7 +155,7 @@ def write_scan(path, triangles):
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'bench')
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'test_geometry')
     os.makedirs(out_dir, exist_ok=True)
 
     jobs = [

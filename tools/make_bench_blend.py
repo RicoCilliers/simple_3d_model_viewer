@@ -6,8 +6,8 @@ has, as opposed to the generated grids from make_bench_obj.py.
 
     blender --background --python tools/make_bench_blend.py
 
-Writes bench/suzanne_subd4.obj (~19 MB); both the path and the script assume
-the bench/ directory lives next to the CMakeLists, and it is gitignored.
+Writes test_geometry/suzanne_subd4.obj (~19 MB) next to the other sample
+geometry, where it is gitignored like the rest of the generated meshes.
 """
 
 import os
@@ -15,7 +15,7 @@ import os
 import bpy
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'bench', 'suzanne_subd4.obj')
+OUT = os.path.join(ROOT, 'test_geometry', 'suzanne_subd4.obj')
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 

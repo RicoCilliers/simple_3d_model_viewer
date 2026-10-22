@@ -80,8 +80,9 @@ All required DLLs (SDL2, Magnum, Corrade) are copied next to the executable by
 the build. The default model path is relative to the *working directory*, so run
 the executable from the project root, or pass an explicit path.
 
-`test_geometry/` holds the sample models used for testing -- an OBJ and three FBX
-variants -- see `test_geometry/README.md`.
+`test_geometry/` holds the sample models used for testing and benchmarking -- an
+OBJ, three FBX variants, and a set of generated meshes for the loader benchmark
+that are gitignored -- see `test_geometry/README.md`.
 
 ## Benchmarking
 
@@ -90,9 +91,9 @@ a file a few times and prints the fastest run, the throughput, the mesh it
 produced, a hash over its vertex and index bytes, and the process peak memory.
 
 ```bat
-python tools\make_bench_obj.py                              :: ~190 MB into bench\ (ignored)
+python tools\make_bench_obj.py                              :: ~190 MB into test_geometry\ (ignored)
 blender --background --python tools\make_bench_blend.py     :: optional, one real export
-build\obj_loader_bench.exe bench\grid_1m_quads.obj 1
+build\obj_loader_bench.exe test_geometry\grid_1m_quads.obj 1
 ```
 
 The hash is what makes a loader change verifiable -- the output has to stay
