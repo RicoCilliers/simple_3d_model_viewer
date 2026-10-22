@@ -124,6 +124,35 @@ def write_triangles(path, cells):
         f.write(''.join(chunk))
 
 
+def write_scan(path, triangles):
+    """Disconnected triangles with no shared corners and no vt/vn.
+
+    This is the shape a photogrammetry scan or a decimated ZBrush mesh has, and
+    it is the hard case for the loader: the vertex merge has nothing to merge,
+    so every corner is a fresh vertex and the table is probed at its worst.
+    """
+    with open(path, 'w', newline='\n') as f:
+        f.write('# %d disconnected triangles, v only\n' % triangles)
+        state = 12345
+
+        def rand():
+            nonlocal state
+            state = (state * 1103515245 + 12345) & 0x7fffffff
+            return state / 0x7fffffff
+
+        chunk = []
+        for i in range(triangles):
+            for _ in range(3):
+                chunk.append('v %.6f %.6f %.6f\n' % (
+                    rand() * 2.0 - 1.0, rand() * 2.0 - 1.0, rand() * 2.0 - 1.0))
+            first = i * 3 + 1
+            chunk.append('f %d %d %d\n' % (first, first + 1, first + 2))
+            if len(chunk) > 65536:
+                f.write(''.join(chunk))
+                chunk = []
+        f.write(''.join(chunk))
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'bench')

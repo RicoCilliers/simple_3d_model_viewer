@@ -241,6 +241,12 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
            anything unrecognized is skipped by not matching a keyword --
            comments, materials, groups, smoothing groups, object names and so on
            are all ignored. */
+        /* Scratch buffer for polygons with four or more corners. Kept across
+           faces so the capacity of the largest face is allocated once instead of
+           a heap allocation per face line -- on a 25M-face scan that alone was
+           worth several percent. */
+        std::vector<FaceVertex> face;
+
         const char* line;
         const char* lineEnd;
         while(reader.next(line, lineEnd)) {
@@ -290,8 +296,13 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
                    normals they never define exist in the wild, and treating
                    those references as errors would reject otherwise fine models
                    -- Blender's importer does the same. */
-                std::vector<FaceVertex> face;
                 bool faceValid = true;
+                std::size_t cornerCount = 0;
+                /* The first three corners land in locals, so a triangle -- which
+                   is all a scan or a decimated export is made of -- never
+                   touches the heap. Only a fourth corner switches to the vector */
+                FaceVertex triangle[3];
+                bool usingFaceVector = false;
                 while((cursor = dropWhitespace(cursor, lineEnd)) != lineEnd && *cursor != '#') {
                     Int position, textureCoordinate, normal;
                     parseFaceVertex(cursor, lineEnd, position, textureCoordinate, normal);
@@ -325,7 +336,20 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
                         }
                     }
 
-                    face.push_back({resolvedPosition, resolvedNormal, resolvedTextureCoordinate});
+                    const FaceVertex corner{resolvedPosition, resolvedNormal, resolvedTextureCoordinate};
+                    if(cornerCount < 3) {
+                        triangle[cornerCount] = corner;
+                    } else {
+                        if(!usingFaceVector) {
+                            usingFaceVector = true;
+                            face.clear();
+                            face.push_back(triangle[0]);
+                            face.push_back(triangle[1]);
+                            face.push_back(triangle[2]);
+                        }
+                        face.push_back(corner);
+                    }
+                    ++cornerCount;
 
                     /* Skip the rest of the token, in case a file writes more
                        than the three indices the format defines */
@@ -337,10 +361,19 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
                     continue;
                 }
 
-                for(std::size_t i = 2; i < face.size(); ++i) {
-                    faceVertices.push_back(face[0]);
-                    faceVertices.push_back(face[i - 1]);
-                    faceVertices.push_back(face[i]);
+                /* Triangulate with a triangle fan: (0,1,2), (0,2,3), ..., which is
+                   correct for the convex polygons Blender and most other
+                   exporters write. Fewer than three corners produce nothing */
+                if(usingFaceVector) {
+                    for(std::size_t i = 2; i < face.size(); ++i) {
+                        faceVertices.push_back(face[0]);
+                        faceVertices.push_back(face[i - 1]);
+                        faceVertices.push_back(face[i]);
+                    }
+                } else if(cornerCount == 3) {
+                    faceVertices.push_back(triangle[0]);
+                    faceVertices.push_back(triangle[1]);
+                    faceVertices.push_back(triangle[2]);
                 }
             }
         }

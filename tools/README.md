@@ -44,18 +44,30 @@ the process working set high-water mark, not the mesh itself.
 
 | File | Size | iostream parser | now | speedup | peak memory |
 | --- | --- | --- | --- | --- | --- |
-| `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 1.0 ms | 4.7x | 5 MB |
-| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.7 ms | 5.4x | 6 MB |
-| `tris_100k.obj` | 7.0 MB | 542 ms | 100 ms | 5.4x | 23 MB (was 28) |
-| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 139 ms | 6.7x | 25 MB (was 31) |
-| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 171 ms | 7.8x | 28 MB (was 38) |
-| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1459 ms | 6.4x | 173 MB (was 265) |
-| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 2970 ms | 6.4x | 342 MB (was 526) |
+| `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 0.9 ms | 5.2x | 5 MB |
+| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.4 ms | 6.5x | 6 MB |
+| `tris_100k.obj` | 7.0 MB | 542 ms | 59 ms | 9.2x | 23 MB (was 28) |
+| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 109 ms | 8.5x | 25 MB (was 31) |
+| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 142 ms | 9.4x | 28 MB (was 38) |
+| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1171 ms | 8.0x | 173 MB (was 265) |
+| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 2389 ms | 8.0x | 342 MB (was 526) |
+| `scan_2m_tris.obj` | 233.9 MB | n/a | 2693 ms | n/a | 428 MB |
 
-That is 113-117 MB/s on the large files. Blender's own importer manages
-167.7 MB/s on `suzanne_subd4.obj` and 151.7 MB/s on `grid_1m_quads.obj`
-(measured through `bpy.ops.wm.obj_import`, which also builds a heavier
-corner-based mesh on top).
+That is 143-146 MB/s on the polygon files, but only 87 MB/s on `scan_2m_tris`
+-- disconnected triangles have no shared corners, so the vertex merge probes at
+its worst and every corner becomes a vertex. **Scan-shaped files are the hard
+case, and the one worth measuring against.** A real 1.39 GB photogrammetry scan
+(12.5M vertices, 25M triangles, no UVs or normals) loads in 11.5 s, i.e.
+121 MB/s, down from 15.8 s before the triangle fast path; that file is far too
+big to commit, so it lives in `test_geometry/` untracked.
+
+Blender's own importer manages 167.7 MB/s on `suzanne_subd4.obj` and
+151.7 MB/s on `grid_1m_quads.obj` (measured through `bpy.ops.wm.obj_import`,
+which also builds a heavier corner-based mesh on top).
+
+Where the remaining time goes on the 1.39 GB scan, from the instrumented copy:
+parse 8.68 s (76%), merge 2.12 s (18%), generated normals 0.34 s, packing
+0.18 s. So the next lever is number parsing, not memory.
 
 Peak memory is below what the iostream loader needed on every file, even though
 the mesh that comes out is identical: the file is read through a 1 MB buffer
@@ -65,10 +77,15 @@ mostly the fan-triangulated corner array -- six corners for a quad that has
 four -- so storing polygons and triangulating while writing the index buffer
 would take another ~50 MB off the 2M case.
 
-The 2M case is not part of the default file set; it was made with
+The 2M and scan cases are not part of the default file set; they were made with
 
 ```bat
 python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_grid('bench/grid_2m_quads.obj', 1414)"
+python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_scan('bench/scan_2m_tris.obj', 2000000)"
 ```
+
+`write_scan()` writes disconnected triangles with no UVs, normals or shared
+corners -- the shape of a photogrammetry scan or a decimated ZBrush export, and
+the opposite of the grids, which share every vertex perfectly.
 
 `peak=` is Windows-only; elsewhere the line ends in `peak=n/a`.
