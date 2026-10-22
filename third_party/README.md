@@ -1,5 +1,20 @@
 # Vendored third-party code
 
+Code that is compiled into the executable rather than taken from vcpkg, so a
+deployed copy needs no extra DLLs. Each entry below records the exact pin, the
+files taken, the licence and how to update it.
+
+| Library | Version (pin) | Licence | Used for |
+| --- | --- | --- | --- |
+| [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | FBX reading |
+| [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | string-to-float conversion |
+
+Ground rule for anything added here: permissive licence only (MIT, BSD, zlib,
+Apache-2.0, public domain), the licence file kept next to the code, and the pin
+recorded above. Blender is GPL-2.0-or-later -- it is a source of ideas for this
+project (the OBJ loader pointer scanning, deferred repair and the fast_float
+choice all came from reading its importer), never a source of code.
+
 ## ufbx
 
 * **Version:** v0.23.1 (pinned)

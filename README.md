@@ -22,23 +22,26 @@ Navigation follows Blender's default keymap:
 
 ## Dependencies
 
-Everything is taken from the vcpkg installation at `C:/dev/vcpkg`
-(`x64-windows` triplet):
+| Dependency | Version | Licence | How | What it does here |
+| --- | --- | --- | --- | --- |
+| [Corrade](https://corrade.graphics) | 2020.06 | MIT | vcpkg | `Containers` (arrays, optional, strided views) and `Utility::Debug`, plus the vocabulary types the Magnum API is built on |
+| [Magnum](https://magnum.graphics) | 2020.06 | MIT | vcpkg | `GL` (mesh, buffer and renderer wrappers), `Platform::Sdl2Application` (window, GL context, input), `Trade::MeshData`, `MeshTools::compile()`, `Shaders::Phong` |
+| [SDL2](https://www.libsdl.org) | 2.32.10 | zlib | vcpkg | window, OpenGL context, input, file drops |
+| [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
+| [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
+| OpenGL | system `opengl32` | -- | system | rendering |
 
-* `corrade` (`utility`, `containers`)
-* `magnum` (`gl`, `sdl2application`, `shaders`, `trade`, `meshtools`)
-* `sdl2` (pulled in by the Magnum `sdl2application` feature)
+The three vcpkg packages (pin `C:/dev/vcpkg`, `x64-windows` triplet) are the only
+thing that has to exist on the machine to configure the project. The two vendored
+libraries are compiled in, so a deployed copy needs no plugin DLLs;
+`third_party/README.md` pins each of them, records the licence and describes how
+to update it.
 
-FBX is read by [ufbx](https://github.com/ufbx/ufbx), which is vendored as a
-single C file in `third_party/ufbx` (MIT or public domain) -- no vcpkg package
-and no extra DLL. See `third_party/README.md` for the pinned version and how to
-update it.
-
-Float parsing uses
-[fast_float](https://github.com/fastfloat/fast_float), vendored as a single
-header in `third_party/fast_float` (MIT), for the same reason: it turns the
-string-to-float conversion that dominates a big OBJ load into a third of what
-`std::from_chars` costs, without adding a dependency to deploy.
+Everything in this list is permissively licensed, which is deliberate: code can be
+read and adapted as long as the notice is kept. The notable exception is Blender,
+which is GPL-2.0-or-later -- its importer is where several OBJ ideas come from
+(pointer scanning, deferred repair, the `fast_float` choice), but no Blender code
+is copied.
 
 Nothing else is needed -- the CMake project does not install anything and does
 not download anything.
