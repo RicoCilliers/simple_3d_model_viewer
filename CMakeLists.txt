@@ -16,7 +16,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 #       -DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake
 #
 find_package(Corrade REQUIRED Utility)
-find_package(Magnum REQUIRED GL MeshTools Shaders Sdl2Application Trade)
+find_package(Magnum REQUIRED GL MeshTools Sdl2Application Trade)
 
 # ufbx is vendored as a single C file (third_party/ufbx, MIT or public domain),
 # so FBX support costs neither a vcpkg package nor an extra DLL
@@ -43,6 +43,7 @@ add_executable(model_viewer
     src/main.cpp
     src/FbxLoader.cpp
     src/ObjLoader.cpp
+    src/PhongShader.cpp
     src/WindowIconData.cpp)
 
 # Two kinds of icon, see resources/README.md: the runtime window icon comes from
@@ -65,7 +66,6 @@ target_link_libraries(model_viewer PRIVATE
     Corrade::Utility
     Magnum::GL
     Magnum::MeshTools
-    Magnum::Shaders
     Magnum::Sdl2Application
     Magnum::Trade
     fast_float

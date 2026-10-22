@@ -25,7 +25,7 @@ Navigation follows Blender's default keymap:
 | Dependency | Version | Licence | How | What it does here |
 | --- | --- | --- | --- | --- |
 | [Corrade](https://corrade.graphics) | 2020.06 | MIT | vcpkg | `Containers` (arrays, optional, strided views) and `Utility::Debug`, plus the vocabulary types the Magnum API is built on |
-| [Magnum](https://magnum.graphics) | 2020.06 | MIT | vcpkg | `GL` (mesh, buffer and renderer wrappers), `Platform::Sdl2Application` (window, GL context, input), `Trade::MeshData`, `MeshTools::compile()`, `Shaders::Phong` |
+| [Magnum](https://magnum.graphics) | 2020.06 | MIT | vcpkg | `GL` (mesh, buffer and shader program wrappers), `Platform::Sdl2Application` (window, GL context, input), `Trade::MeshData`, `MeshTools::compile()` |
 | [SDL2](https://www.libsdl.org) | 2.32.10 | zlib | vcpkg | window, OpenGL context, input, file drops |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
@@ -111,6 +111,15 @@ and keeps the recorded numbers.
   model centering/scaling. File drops are handled by overriding
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
+* `src/PhongShader.{h,cpp}` -- the Blinn-Phong shader the model is drawn with:
+  two point lights, an ambient term, a diffuse term per light and a specular
+  one wherever the surface faces the light. It is written here instead of using
+  `Magnum::Shaders::Phong`, which is the only thing that made `MagnumShaders.dll`
+  part of the deployment; it exposes the same setters and reproduces that
+  shader's maths, so the frame it renders is pixel-identical (checked by
+  diffing screenshots of both builds). Vertex attributes are expected at
+  location 0 (position) and 5 (normal), which is what `MeshTools::compile()`
+  binds them to.
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
   arrive through a 1 MB buffer and are scanned with pointers and `memcmp` keyword
   matching instead of `std::getline`/`std::istringstream`/`std::stoi`, floats are
@@ -161,10 +170,10 @@ produces a `Trade::MeshData` that is then uploaded with `MeshTools::compile()`.
 
 Texture coordinates are loaded as
 `Trade::MeshAttribute::TextureCoordinates` and stay available in the mesh for
-future features (mask painting), but no texture is bound -- the Phong shader is
-constructed with an empty flag set (no `AmbientTexture`/`DiffuseTexture`/
-`SpecularTexture`), so UVs have no visual effect yet. Materials and multiple
-objects are ignored; all objects are merged into a single mesh.
+future features (mask painting), but no texture is bound -- the shader in
+`src/PhongShader.{h,cpp}` reads only position and normal, so UVs have no
+visual effect yet. Materials and multiple objects are ignored; all objects are
+merged into a single mesh.
 
 ## Version control
 

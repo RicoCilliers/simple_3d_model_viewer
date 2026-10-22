@@ -14,6 +14,7 @@
 
 #include "FbxLoader.h"
 #include "ObjLoader.h"
+#include "PhongShader.h"
 #include "WindowIconData.h"
 
 #include <cctype>
@@ -36,7 +37,6 @@
 #include <Magnum/Math/Vector2.h>
 #include <Magnum/MeshTools/Compile.h>
 #include <Magnum/Platform/Sdl2Application.h>
-#include <Magnum/Shaders/Phong.h>
 #include <Magnum/Trade/MeshData.h>
 
 /* Has to come after Magnum/Platform/Sdl2Application.h, which defines
@@ -158,8 +158,8 @@ class ModelViewer: public Platform::Application {
             on the GPU) */
         Containers::Optional<Trade::MeshData> _meshData;
 
-        /** Phong shader with two light sources (the default is one) */
-        Shaders::Phong _shader{Shaders::Phong::Flags{}, 2};
+        /** Blinn-Phong shader with two light sources, see PhongShader.h */
+        Render::PhongShader _shader;
 
         /** Transformation centering the model at origin and scaling it into a
             unit-radius sphere */
