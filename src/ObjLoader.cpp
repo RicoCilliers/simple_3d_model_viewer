@@ -1,11 +1,12 @@
 #include "ObjLoader.h"
 
+#include <charconv>
 #include <cstring>
 #include <fstream>
 #include <map>
-#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -37,6 +38,83 @@ namespace ObjLoader {
 
 namespace {
 
+/* OBJ is a plain ASCII format: any byte up to and including space separates
+   tokens. Comparing against that instead of calling isspace() keeps the hot
+   loops free of locale lookups -- the same trick Blender's importer uses. */
+bool isWhitespace(char c) {
+    return c <= ' ';
+}
+
+/** @brief Skips whitespace, returns the first non-whitespace position */
+const char* dropWhitespace(const char* p, const char* end) {
+    while(p != end && isWhitespace(*p)) ++p;
+    return p;
+}
+
+/** @brief Skips a token, returns the whitespace position after it */
+const char* dropNonWhitespace(const char* p, const char* end) {
+    while(p != end && !isWhitespace(*p)) ++p;
+    return p;
+}
+
+/** @brief Matches @p keyword at @p p, followed by whitespace
+ *
+ * On success @p p is moved past the keyword and the whitespace behind it, so a
+ * @cb{.obj} vn @ce line doesn't match the @cb{.obj} v @ce keyword.
+ */
+bool parseKeyword(const char*& p, const char* end, const char* keyword, std::size_t length) {
+    if(std::size_t(end - p) < length + 1) return false;
+    if(std::memcmp(p, keyword, length) != 0) return false;
+    if(!isWhitespace(p[length])) return false;
+    p += length + 1;
+    return true;
+}
+
+/** @brief Parses an integer, returns @cpp false @ce if @p p doesn't start with one
+ *
+ * On failure @p p is left untouched, so a caller parsing a fixed number of
+ * values stops at the first malformed one instead of resynchronizing.
+ */
+bool parseInt(const char*& p, const char* end, Int& value) {
+    const char* const start = dropWhitespace(p, end);
+    const std::from_chars_result result = std::from_chars(start, end, value);
+    if(result.ec != std::errc{} || result.ptr == start) return false;
+    p = result.ptr;
+    return true;
+}
+
+/** @brief Parses a float, returns @cpp false @ce if @p p doesn't start with one */
+bool parseFloat(const char*& p, const char* end, Float& value) {
+    const char* start = dropWhitespace(p, end);
+    /* from_chars() deliberately rejects a leading '+', OBJ files do use it */
+    if(start != end && *start == '+') ++start;
+
+    const std::from_chars_result result = std::from_chars(start, end, value);
+    if(result.ec != std::errc{} || result.ptr == start) return false;
+    p = result.ptr;
+    return true;
+}
+
+/** @brief Reads the whole file into memory
+ *
+ * Returns @ref Corrade::Containers::NullOpt if it can't be opened or read. The
+ * parser then works on pointers into this buffer instead of allocating a string
+ * per line and per token.
+ */
+Containers::Optional<Containers::Array<char>> readFile(const std::string& filename) {
+    std::ifstream file{filename, std::ios::binary};
+    if(!file) return {};
+
+    file.seekg(0, std::ios::end);
+    const std::streamoff size = file.tellg();
+    if(size < 0) return {};
+    file.seekg(0, std::ios::beg);
+
+    Containers::Array<char> data{std::size_t(size)};
+    if(size && !file.read(data.data(), size)) return {};
+    return data;
+}
+
 /** @brief Resolve a 1-based OBJ index
  *
  * Positive values are made 0-based, negative values count from the end of the
@@ -54,24 +132,20 @@ Int resolveIndex(Int index, std::size_t count) {
  * Accepts all forms the format allows -- @cb{.obj} v @ce, @cb{.obj} v/vt @ce,
  * @cb{.obj} v//vn @ce and @cb{.obj} v/vt/vn @ce -- with missing components
  * returned as @cpp 0 @ce. The indices are 1-based and may be negative at this
- * point, see resolveIndex().
+ * point, see resolveIndex(). Parses in place, without copying the token out.
  */
-void parseFaceVertex(const std::string& token, Int& position, Int& textureCoordinate, Int& normal) {
+void parseFaceVertex(const char*& p, const char* end, Int& position, Int& textureCoordinate, Int& normal) {
     position = textureCoordinate = normal = 0;
 
-    const std::size_t firstSlash = token.find('/');
-    const std::string positionString = token.substr(0, firstSlash);
-    if(!positionString.empty()) position = std::stoi(positionString);
-    if(firstSlash == std::string::npos) return;
+    parseInt(p, end, position);
+    if(p == end || *p != '/') return;
+    ++p;
 
-    const std::size_t secondSlash = token.find('/', firstSlash + 1);
-    const std::string textureCoordinateString = token.substr(firstSlash + 1,
-        secondSlash == std::string::npos ? std::string::npos : secondSlash - firstSlash - 1);
-    if(!textureCoordinateString.empty()) textureCoordinate = std::stoi(textureCoordinateString);
-    if(secondSlash == std::string::npos) return;
+    if(p != end && *p != '/') parseInt(p, end, textureCoordinate);
+    if(p == end || *p != '/') return;
+    ++p;
 
-    const std::string normalString = token.substr(secondSlash + 1);
-    if(!normalString.empty()) normal = std::stoi(normalString);
+    parseInt(p, end, normal);
 }
 
 }  // namespace
@@ -79,8 +153,8 @@ void parseFaceVertex(const std::string& token, Int& position, Int& textureCoordi
 Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::string& error) {
     /* Problems are reported through @p error instead of exceptions, so a caller
        can keep showing the previous model when a load fails */
-    std::ifstream file{filename};
-    if(!file) {
+    Containers::Optional<Containers::Array<char>> fileData = readFile(filename);
+    if(!fileData) {
         error = "Cannot open " + filename;
         return {};
     }
@@ -99,40 +173,57 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         /* All face vertices of the file, already split into triangles */
         std::vector<FaceVertex> faceVertices;
 
-        std::string line;
-        while(std::getline(file, line)) {
-            std::istringstream stream{line};
-            std::string keyword;
-            stream >> keyword;
+        /* The file is in memory, so the loop below only moves pointers: no
+           stream per line, no string per token. Dispatch on the first character
+           keeps the common lines cheap; anything unrecognized is skipped by not
+           matching a keyword -- comments, materials, groups, smoothing groups,
+           object names and so on are all ignored. */
+        const char* p = fileData->data();
+        const char* const end = p + fileData->size();
+        while(p != end) {
+            const char* lineEnd = static_cast<const char*>(std::memchr(p, '\n', std::size_t(end - p)));
+            if(!lineEnd) lineEnd = end;
+            const char* cursor = dropWhitespace(p, lineEnd);
+            p = lineEnd == end ? end : lineEnd + 1;
 
-            /* Only the first three components of a vertex and the first two of a
-               texture coordinate are read; a trailing w or per-vertex colors are
-               ignored. A malformed line leaves the missing components at zero,
-               as Magnum's vectors are zero-initialized. */
-            if(keyword == "v") {
-                Vector3 position;
-                stream >> position.x() >> position.y() >> position.z();
-                positions.push_back(position);
+            /* An empty line is more common than any keyword in a hand-edited
+               file, so check for it before the keyword comparisons */
+            if(cursor == lineEnd) continue;
 
-            } else if(keyword == "vn") {
-                Vector3 normal;
-                stream >> normal.x() >> normal.y() >> normal.z();
-                normals.push_back(normal);
+            if(*cursor == 'v') {
+                /* Only the first three components of a vertex and the first two
+                   of a texture coordinate are read; a trailing w or per-vertex
+                   colors are ignored. A malformed line leaves the missing
+                   components at zero, as Magnum's vectors are zero-initialized. */
+                if(parseKeyword(cursor, lineEnd, "v", 1)) {
+                    Vector3 position;
+                    parseFloat(cursor, lineEnd, position.x());
+                    parseFloat(cursor, lineEnd, position.y());
+                    parseFloat(cursor, lineEnd, position.z());
+                    positions.push_back(position);
 
-            } else if(keyword == "vt") {
-                Vector2 textureCoordinate;
-                stream >> textureCoordinate.x() >> textureCoordinate.y();
-                textureCoordinates.push_back(textureCoordinate);
+                } else if(parseKeyword(cursor, lineEnd, "vn", 2)) {
+                    Vector3 normal;
+                    parseFloat(cursor, lineEnd, normal.x());
+                    parseFloat(cursor, lineEnd, normal.y());
+                    parseFloat(cursor, lineEnd, normal.z());
+                    normals.push_back(normal);
 
-            } else if(keyword == "f") {
+                } else if(parseKeyword(cursor, lineEnd, "vt", 2)) {
+                    Vector2 textureCoordinate;
+                    parseFloat(cursor, lineEnd, textureCoordinate.x());
+                    parseFloat(cursor, lineEnd, textureCoordinate.y());
+                    textureCoordinates.push_back(textureCoordinate);
+                }
+
+            } else if(parseKeyword(cursor, lineEnd, "f", 1)) {
                 /* Gather the whole face and triangulate it with a triangle fan:
                    (0,1,2), (0,2,3), ... which is correct for the convex polygons
                    Blender and most other exporters write */
                 std::vector<FaceVertex> face;
-                std::string token;
-                while(stream >> token) {
+                while((cursor = dropWhitespace(cursor, lineEnd)) != lineEnd && *cursor != '#') {
                     Int position, textureCoordinate, normal;
-                    parseFaceVertex(token, position, textureCoordinate, normal);
+                    parseFaceVertex(cursor, lineEnd, position, textureCoordinate, normal);
 
                     /* Validate against what was read so far; without this a
                        malformed file would index out of bounds in the next
@@ -146,6 +237,10 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
                         throw std::runtime_error{"invalid vertex index"};
 
                     face.push_back({resolvedPosition, resolvedNormal, resolvedTextureCoordinate});
+
+                    /* Skip the rest of the token, in case a file writes more
+                       than the three indices the format defines */
+                    cursor = dropNonWhitespace(cursor, lineEnd);
                 }
 
                 for(std::size_t i = 2; i < face.size(); ++i) {
@@ -154,10 +249,13 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
                     faceVertices.push_back(face[i]);
                 }
             }
-
-            /* Everything else (comments, materials, groups, smoothing groups,
-               ...) is ignored */
         }
+
+        /* Nothing below looks at the file again, and on a large file the buffer
+           is the biggest single allocation there is -- release it before the
+           merging and packing steps so the peak stays roughly what the mesh
+           itself needs */
+        fileData = Containers::NullOpt;
 
         /* Also catches files that aren't OBJ at all -- they simply have no
            faces */

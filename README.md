@@ -77,6 +77,22 @@ the executable from the project root, or pass an explicit path.
 `test_geometry/` holds the sample models used for testing -- an OBJ and three FBX
 variants -- see `test_geometry/README.md`.
 
+## Benchmarking
+
+`obj_loader_bench` builds with the project and measures the OBJ loader: it loads
+a file a few times and prints the fastest run, the throughput, the mesh it
+produced, a hash over its vertex and index bytes, and the process peak memory.
+
+```bat
+python tools\make_bench_obj.py                              :: ~190 MB into bench\ (ignored)
+blender --background --python tools\make_bench_blend.py     :: optional, one real export
+build\obj_loader_bench.exe bench\grid_1m_quads.obj 1
+```
+
+The hash is what makes a loader change verifiable -- the output has to stay
+byte-identical, so it must not move. `tools/README.md` documents the workflow
+and keeps the recorded numbers.
+
 ## Implementation notes
 
 * `src/main.cpp` -- the application: SDL2 window, Phong-shaded mesh,
@@ -85,7 +101,12 @@ variants -- see `test_geometry/README.md`.
   model centering/scaling. File drops are handled by overriding
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
-* `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader.
+* `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. The
+  file is read into memory once and then scanned with pointers, `memcmp` keyword
+  matching and `std::from_chars` instead of `std::getline`/`std::istringstream`/
+  `std::stoi`, which is ~5x faster and no longer depends on the global locale
+  (a comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
+  reproduce them are in `tools/README.md`.
 * `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
   [ufbx](https://github.com/ufbx/ufbx) single-file loader. Magnum 2020.06 has no
   native FBX reader (its plugin lives in a separate vcpkg port and needs DLLs
