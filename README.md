@@ -34,6 +34,12 @@ single C file in `third_party/ufbx` (MIT or public domain) -- no vcpkg package
 and no extra DLL. See `third_party/README.md` for the pinned version and how to
 update it.
 
+Float parsing uses
+[fast_float](https://github.com/fastfloat/fast_float), vendored as a single
+header in `third_party/fast_float` (MIT), for the same reason: it turns the
+string-to-float conversion that dominates a big OBJ load into a third of what
+`std::from_chars` costs, without adding a dependency to deploy.
+
 Nothing else is needed -- the CMake project does not install anything and does
 not download anything.
 
@@ -102,13 +108,14 @@ and keeps the recorded numbers.
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
-  arrive through a 1 MB buffer and are scanned with pointers, `memcmp` keyword
-  matching and `std::from_chars` instead of `std::getline`/`std::istringstream`/
-  `std::stoi`, and duplicate corners are merged through a flat open-addressing
-  table instead of a `std::map`. That is 5-8x faster than the iostream version,
-  peaks lower in memory, and no longer depends on the global locale (a
-  comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
-  reproduce them are in `tools/README.md`.
+  arrive through a 1 MB buffer and are scanned with pointers and `memcmp` keyword
+  matching instead of `std::getline`/`std::istringstream`/`std::stoi`, floats are
+  parsed with fast_float and indices with `std::from_chars`, and duplicate corners
+  are merged through a flat open-addressing table instead of a `std::map`. That is
+  8-17x faster than the iostream version (13x on a 350 MB model, 17x on a Blender
+  export), peaks lower in memory, and no longer depends on the global locale (a
+  comma-decimal machine used to parse `1.5` as `1`). Numbers and how to reproduce
+  them are in `tools/README.md`.
 
   Broken files are repaired rather than refused, like Blender's importer: a face
   whose indices point outside the v/vt/vn lists is dropped, a triangle that uses

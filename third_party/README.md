@@ -25,3 +25,32 @@ every translation unit that includes `ufbx.h`.
 
 Note: ufbx can also read `.obj`; the viewer deliberately keeps its own OBJ
 loader, which already handles everything the viewer needs.
+
+## fast_float
+
+* **Version:** 5.0.0 (f5a3e77, 2023-05-25, pinned)
+* **Source:** https://github.com/fastfloat/fast_float
+* **Files:** `fast_float.h`, `LICENSE-MIT`
+* **License:** MIT (upstream also offers Apache-2.0 and BSL-1.0) -- see `LICENSE-MIT`
+
+Correctly rounded string-to-float conversion: Eisel-Lemire with an exact
+fallback, the same algorithm Blender's own OBJ importer uses. Only `parseFloat()`
+in `ObjLoader.cpp` uses it; integers stay on `std::from_chars`, which measured
+*faster* than a hand-rolled digit loop.
+
+It is worth a third of the whole load on a big file: MSVC's `std::from_chars`
+needs ~130 ns per float on the decimals an OBJ contains, `fast_float` ~30-40 ns.
+Measured against `std::from_chars` the parsed values are identical for everything
+an OBJ can hold, including `nan`/`inf` and overflow (both reject it), and the
+mesh hashes in `tools/README.md` do not move.
+
+`CMakeLists.txt` exposes it as the header-only `fast_float` interface target, so
+it costs no DLL and no vcpkg package.
+
+### Updating
+
+1. Copy the new `fast_float.h` (and its license) from a specific tag of the
+   source repository into this directory.
+2. Update the version above.
+3. Rebuild and run `obj_loader_bench` on a couple of files -- the hashes
+   recorded in `tools/README.md` must not move.

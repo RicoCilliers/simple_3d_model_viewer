@@ -16,6 +16,8 @@
 #include <Magnum/Math/Vector3.h>
 #include <Magnum/Trade/MeshData.h>
 
+#include <fast_float.h>
+
 /*
     Pipeline (see ObjLoader.h for what is and isn't supported):
 
@@ -81,13 +83,21 @@ bool parseInt(const char*& p, const char* end, Int& value) {
     return true;
 }
 
-/** @brief Parses a float, returns @cpp false @ce if @p p doesn't start with one */
+/** @brief Parses a float, returns @cpp false @ce if @p p doesn't start with one
+ *
+ * fast_float rather than @ref std::from_chars: the standard library's float
+ * parser is not the Eisel-Lemire algorithm, and measured ~130 ns per value on
+ * the decimals an OBJ contains against ~35 ns here -- and a third of the load
+ * time of a big model goes into this one call. The parsed values are identical,
+ * including the @cpp nan @ce / @cpp inf @ce forms and out-of-range input, which
+ * both reject.
+ */
 bool parseFloat(const char*& p, const char* end, Float& value) {
     const char* start = dropWhitespace(p, end);
     /* from_chars() deliberately rejects a leading '+', OBJ files do use it */
     if(start != end && *start == '+') ++start;
 
-    const std::from_chars_result result = std::from_chars(start, end, value);
+    const fast_float::from_chars_result result = fast_float::from_chars(start, end, value);
     if(result.ec != std::errc{} || result.ptr == start) return false;
     p = result.ptr;
     return true;

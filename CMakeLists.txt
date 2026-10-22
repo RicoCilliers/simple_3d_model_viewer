@@ -33,6 +33,12 @@ else()
     target_compile_options(ufbx PRIVATE -w)
 endif()
 
+# fast_float is a single MIT-licensed header for string-to-float conversion,
+# vendored in third_party/fast_float -- see third_party/README.md. Header-only,
+# so an interface target is all it needs.
+add_library(fast_float INTERFACE)
+target_include_directories(fast_float INTERFACE third_party/fast_float)
+
 add_executable(model_viewer
     src/main.cpp
     src/FbxLoader.cpp
@@ -62,6 +68,7 @@ target_link_libraries(model_viewer PRIVATE
     Magnum::Shaders
     Magnum::Sdl2Application
     Magnum::Trade
+    fast_float
     ufbx)
 
 # The shared libraries of everything the executable links against (SDL2, Magnum,
@@ -78,7 +85,8 @@ add_executable(obj_loader_bench
 target_include_directories(obj_loader_bench PRIVATE src)
 target_link_libraries(obj_loader_bench PRIVATE
     Corrade::Utility
-    Magnum::Trade)
+    Magnum::Trade
+    fast_float)
 
 add_custom_command(TARGET model_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

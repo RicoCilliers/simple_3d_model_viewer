@@ -44,30 +44,34 @@ the process working set high-water mark, not the mesh itself.
 
 | File | Size | iostream parser | now | speedup | peak memory |
 | --- | --- | --- | --- | --- | --- |
-| `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 0.9 ms | 5.2x | 5 MB |
-| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.4 ms | 6.5x | 6 MB |
-| `tris_100k.obj` | 7.0 MB | 542 ms | 59 ms | 9.2x | 23 MB (was 28) |
-| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 109 ms | 8.5x | 25 MB (was 31) |
-| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 142 ms | 9.4x | 28 MB (was 38) |
-| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1171 ms | 8.0x | 173 MB (was 265) |
-| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 2389 ms | 8.0x | 342 MB (was 526) |
-| `scan_2m_tris.obj` | 233.9 MB | n/a | 2693 ms | n/a | 428 MB |
+| `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 0.6 ms | 7.8x | 5 MB |
+| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 0.9 ms | 10x | 6 MB |
+| `tris_100k.obj` | 7.0 MB | 542 ms | 40 ms | 13.6x | 23 MB (was 28) |
+| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 62 ms | 15.0x | 25 MB (was 31) |
+| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 76 ms | 17.5x | 28 MB (was 38) |
+| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 717 ms | 13.1x | 173 MB (was 265) |
+| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 1448 ms | 13.2x | 342 MB (was 526) |
+| `scan_2m_tris.obj` | 233.9 MB | n/a | 1583 ms | n/a | 428 MB |
 
-That is 143-146 MB/s on the polygon files, but only 87 MB/s on `scan_2m_tris`
--- disconnected triangles have no shared corners, so the vertex merge probes at
-its worst and every corner becomes a vertex. **Scan-shaped files are the hard
-case, and the one worth measuring against.** A real 1.39 GB photogrammetry scan
-(12.5M vertices, 25M triangles, no UVs or normals) loads in 11.5 s, i.e.
-121 MB/s, down from 15.8 s before the triangle fast path; that file is far too
-big to commit, so it lives in `test_geometry/` untracked.
+That is 233-254 MB/s on the polygon files, 142-155 MB/s on `scan_2m_tris` --
+disconnected triangles have no shared corners, so the vertex merge does maximum
+work and every corner becomes a vertex. **Scan-shaped files are the hard case,
+and the one worth measuring against.** A real 1.39 GB photogrammetry scan
+(12.5M vertices, 25M triangles, no UVs or normals) loads in 7.4 s, i.e.
+187 MB/s, down from 11.5 s before fast_float and 15.8 s before the triangle fast
+path; that file is far too big to commit, so it lives in `test_geometry/`
+untracked.
 
 Blender's own importer manages 167.7 MB/s on `suzanne_subd4.obj` and
 151.7 MB/s on `grid_1m_quads.obj` (measured through `bpy.ops.wm.obj_import`,
-which also builds a heavier corner-based mesh on top).
+which also builds a heavier corner-based mesh on top), so the loader is now
+faster than the importer it is modelled on.
 
 Where the remaining time goes on the 1.39 GB scan, from the instrumented copy:
-parse 8.68 s (76%), merge 2.12 s (18%), generated normals 0.34 s, packing
-0.18 s. So the next lever is number parsing, not memory.
+parse 4.31 s (60%), vertex merge 2.20 s (31%), generated normals 0.38 s,
+packing 0.15 s. The merge is now second because parsing got fast -- `fast_float`
+took the float conversion from ~130 ns to ~35 ns per value, and that one call was
+43% of the load.
 
 Peak memory is below what the iostream loader needed on every file, even though
 the mesh that comes out is identical: the file is read through a 1 MB buffer
