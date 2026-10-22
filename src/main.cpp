@@ -9,6 +9,7 @@
 
     Plus, viewer-specific:
         drop an .obj/.fbx file       load / replace the model
+        numpad . / Home              frame the model (a load does this too)
         Esc                          quit
 */
 
@@ -34,6 +35,7 @@
 #include <Magnum/Math/Functions.h>
 #include <Magnum/Math/Matrix3.h>
 #include <Magnum/Math/Matrix4.h>
+#include <Magnum/Math/Range.h>
 #include <Magnum/Math/Vector2.h>
 #include <Magnum/MeshTools/Compile.h>
 #include <Magnum/Platform/Sdl2Application.h>
@@ -62,6 +64,11 @@ constexpr Float DragZoomStep = 1.01f;
 /** Closest and farthest the camera may get to the point it orbits */
 constexpr Float MinDistance = 0.1f;
 constexpr Float MaxDistance = 100.0f;
+
+/** How much further back than a perfect fit the camera is placed when framing
+    a model, i.e. how much empty space is left around it. 1.1 keeps the tight
+    axis of the model at roughly 90% of the view. */
+constexpr Float FrameMargin = 1.1f;
 
 /** @brief Lowercase extension of @p filename, including the dot
  *
@@ -151,6 +158,11 @@ class ModelViewer: public Platform::Application {
             if the file couldn't be loaded, in which case nothing is changed */
         bool loadModel(const std::string& filename);
 
+        /** Move the camera so that the current model fills the view, seen from
+            the current angle and leaving @ref FrameMargin of empty space around
+            it. Does nothing if no model is loaded or the window has no area. */
+        void frameModel();
+
         GL::Mesh _mesh;
 
         /** CPU-side copy of the loaded mesh, so positions, normals and
@@ -165,6 +177,12 @@ class ModelViewer: public Platform::Application {
             unit-radius sphere */
         Matrix4 _model{Math::IdentityInit};
 
+        /** Bounding box of the model after @ref _model is applied, i.e. in the
+            space the camera lives in. @ref _model centres the model on the
+            origin, so the centre of this box is always 0; framing only needs
+            its extents. */
+        Range3D _modelBounds;
+
         /** Size of the framebuffer, for the projection aspect ratio. Updated in
             viewportEvent(); initialized to the requested window size so the
             very first frame is correct even if no event arrived yet. */
@@ -172,7 +190,8 @@ class ModelViewer: public Platform::Application {
 
         /** Camera: a point on the +Z axis looking at @ref _target, rotated
             around it by azimuth (Y) and elevation (X) in degrees, and pushed
-            back from it by the distance. Loading a model restores these. */
+            back from it by the distance. Loading a model resets the angles and
+            then frames it, see @ref frameModel(). */
         Float _azimuth = 35.0f;
         Float _elevation = 20.0f;
         Float _distance = 3.0f;
@@ -326,21 +345,65 @@ bool ModelViewer::loadModel(const std::string& filename) {
        makes a failed drag & drop a no-op instead of clearing the view */
     _mesh = std::move(mesh);
     _model = model;
+    /* The box that transform was derived from, now in world space; it is a
+       translation and a uniform scale, so transforming the two corners is
+       enough. frameModel() below needs it. */
+    _modelBounds = Range3D{_model.transformPoint(min), _model.transformPoint(max)};
     /* Keep the CPU-side data around so e.g. the UV attribute is still readable
        after this function returns; it also doubles as the "is a model loaded"
        flag used by drawEvent() */
     _meshData = std::move(meshData);
 
-    /* Frame the new model with the default camera, looking at the origin again */
+    /* Start from the default angle, then fit the model instead of using a fixed
+       distance: a cube fills its unit sphere differently from a flat slab, and
+       models come in every shape */
     _azimuth = 35.0f;
     _elevation = 20.0f;
-    _distance = 3.0f;
-    _target = Vector3{0.0f};
+    frameModel();
 
     /* The title takes UTF-8, which is also what SDL gives us for dropped files */
     setWindowTitle("Simple 3D Model Viewer - " + filename);
     redraw();
     return true;
+}
+
+void ModelViewer::frameModel() {
+    /* Nothing to frame before the first successful load, and no usable aspect
+       ratio while the window is minimised */
+    if(!_meshData || _viewport.y() <= 0) return;
+
+    /* The same rotation drawEvent() builds, without the translation. With the
+       camera on +Z at distance d a corner lands in view space at
+       rotation*corner + (0, 0, -d), so it is seen at depth d - z and is inside
+       the frustum once |x| <= (d - z)*tan(half horizontal FOV), and the same
+       for y. Rearranged, that corner requires d >= z + |x|/tan(half horizontal
+       FOV); the largest of the eight requirements fits the whole box. */
+    const Matrix3 rotation = (Matrix4::rotationX(Deg{_elevation})*
+        Matrix4::rotationY(Deg{_azimuth})).rotationScaling();
+    const Float tanVertical = tanHalfVerticalFov();
+    const Float tanHorizontal = tanVertical*Vector2{_viewport}.aspectRatio();
+    const Vector3 center = _modelBounds.center();
+    const Vector3 half = _modelBounds.size()*0.5f;
+
+    Float distance = 0.0f;
+    for(UnsignedInt i = 0; i != 8; ++i) {
+        /* One of the box corners, relative to the centre, in camera space --
+           which is all the requirement above needs, so the centre is not added
+           back */
+        const Vector3 corner = rotation*Vector3{
+            (i & 1 ? half.x() : -half.x()),
+            (i & 2 ? half.y() : -half.y()),
+            (i & 4 ? half.z() : -half.z())};
+        distance = Math::max(distance, corner.z() + Math::abs(corner.x())/tanHorizontal);
+        distance = Math::max(distance, corner.z() + Math::abs(corner.y())/tanVertical);
+    }
+
+    /* A box with no size at all (a model of a single point) needs no distance;
+       keep the fixed one rather than clamping to the nearest limit */
+    _distance = Math::clamp(distance > 0.0f ? distance*FrameMargin : 3.0f,
+        MinDistance, MaxDistance);
+    _target = center;
+    redraw();
 }
 
 void ModelViewer::anyEvent(SDL_Event& event) {
@@ -411,7 +474,17 @@ void ModelViewer::viewportEvent(ViewportEvent& event) {
 }
 
 void ModelViewer::keyPressEvent(KeyEvent& event) {
-    if(event.key() == KeyEvent::Key::Esc) {
+    /* Blender's Frame Selected and Frame All; there is no selection here, so
+       both fit the whole model. Numpad period reaches us as SDLK_KP_PERIOD,
+       which Magnum's Key enum has no name for -- its NumDecimal is the decimal
+       separator key that only some layouts have -- hence the cast. With Num
+       Lock off the same key arrives as SDLK_DELETE, which is left alone, as
+       Blender does too. */
+    if(event.key() == KeyEvent::Key::Home ||
+       event.key() == KeyEvent::Key::NumDecimal ||
+       event.key() == static_cast<KeyEvent::Key>(SDLK_KP_PERIOD)) {
+        frameModel();
+    } else if(event.key() == KeyEvent::Key::Esc) {
         exit(0);
     } else {
         /* Not our key -- leave the event unaccepted for anything else that

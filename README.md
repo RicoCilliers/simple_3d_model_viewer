@@ -18,6 +18,7 @@ Navigation follows Blender's default keymap:
 | ctrl + middle mouse drag  | zoom                     |
 | mouse wheel               | zoom, 1.2x per notch     |
 | drag & drop               | load / replace the model |
+| `numpad .` / `Home`       | frame the model          |
 | `Esc`                     | quit                     |
 
 ## Dependencies
@@ -108,7 +109,7 @@ and keeps the recorded numbers.
 * `src/main.cpp` -- the application: SDL2 window, Phong-shaded mesh,
   Blender-style navigation (middle button orbit, shift+middle pan, ctrl+middle
   zoom; the drag mode is latched when the button goes down, like Blender),
-  model centering/scaling. File drops are handled by overriding
+  model centering/scaling and framing. File drops are handled by overriding
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
 * `src/PhongShader.{h,cpp}` -- the Blinn-Phong shader the model is drawn with:
