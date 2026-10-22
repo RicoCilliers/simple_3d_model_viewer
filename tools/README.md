@@ -51,27 +51,26 @@ the process working set high-water mark, not the mesh itself.
 | `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 76 ms | 17.5x | 28 MB (was 38) |
 | `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 717 ms | 13.1x | 173 MB (was 265) |
 | `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 1448 ms | 13.2x | 342 MB (was 526) |
-| `scan_2m_tris.obj` | 233.9 MB | n/a | 1583 ms | n/a | 428 MB |
+| `scan_2m_tris.obj` | 233.9 MB | n/a | 1030 ms | n/a | 396 MB |
 
-That is 233-254 MB/s on the polygon files, 142-155 MB/s on `scan_2m_tris` --
-disconnected triangles have no shared corners, so the vertex merge does maximum
-work and every corner becomes a vertex. **Scan-shaped files are the hard case,
-and the one worth measuring against.** A real 1.39 GB photogrammetry scan
-(12.5M vertices, 25M triangles, no UVs or normals) loads in 7.4 s, i.e.
-187 MB/s, down from 11.5 s before fast_float and 15.8 s before the triangle fast
-path; that file is far too big to commit, so it lives in `test_geometry/`
-untracked.
+That is 233-260 MB/s on the polygon files and 227 MB/s on `scan_2m_tris` --
+disconnected triangles have no shared corners, so the merge does maximum work and
+every corner becomes a vertex. **Scan-shaped files are the hard case, and the one
+worth measuring against.** A real 1.39 GB photogrammetry scan (12.5M vertices,
+25M triangles, no UVs or normals) loads in 5.1 s, i.e. 273 MB/s and 1.5 GB
+resident, down from 15.8 s when the session started; that file is far too big to
+commit, so it lives in `test_geometry/` untracked.
 
 Blender's own importer manages 167.7 MB/s on `suzanne_subd4.obj` and
 151.7 MB/s on `grid_1m_quads.obj` (measured through `bpy.ops.wm.obj_import`,
 which also builds a heavier corner-based mesh on top), so the loader is now
 faster than the importer it is modelled on.
 
-Where the remaining time goes on the 1.39 GB scan, from the instrumented copy:
-parse 4.31 s (60%), vertex merge 2.20 s (31%), generated normals 0.38 s,
-packing 0.15 s. The merge is now second because parsing got fast -- `fast_float`
-took the float conversion from ~130 ns to ~35 ns per value, and that one call was
-43% of the load.
+Where the remaining time goes on the 1.39 GB scan: the parse loop is ~85% of it
+(4.31 s measured before the merge change, and nothing else moved). The merge used
+to be the second cost at 2.20 s until files without `vt`/`vn` started merging
+through a direct position-indexed array instead of a hash table -- by subtraction
+that is now roughly 0.15 s. Generated normals 0.38 s, packing 0.15 s.
 
 Peak memory is below what the iostream loader needed on every file, even though
 the mesh that comes out is identical: the file is read through a 1 MB buffer

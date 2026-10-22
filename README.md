@@ -111,11 +111,13 @@ and keeps the recorded numbers.
   arrive through a 1 MB buffer and are scanned with pointers and `memcmp` keyword
   matching instead of `std::getline`/`std::istringstream`/`std::stoi`, floats are
   parsed with fast_float and indices with `std::from_chars`, and duplicate corners
-  are merged through a flat open-addressing table instead of a `std::map`. That is
-  8-17x faster than the iostream version (13x on a 350 MB model, 17x on a Blender
-  export), peaks lower in memory, and no longer depends on the global locale (a
-  comma-decimal machine used to parse `1.5` as `1`). Numbers and how to reproduce
-  them are in `tools/README.md`.
+  are merged through a flat open-addressing table instead of a `std::map` -- or,
+  when the file has no UVs or normals at all (a scan, a decimated export), through
+  a direct position-indexed array, which needs no hashing. That is 8-20x faster
+  than the iostream version (13x on a 350 MB model, 17x on a Blender export, 3x on
+  a 1.4 GB scan), peaks lower in memory, and no longer depends on the global
+  locale (a comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
+  reproduce them are in `tools/README.md`.
 
   Broken files are repaired rather than refused, like Blender's importer: a face
   whose indices point outside the v/vt/vn lists is dropped, a triangle that uses

@@ -395,17 +395,6 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
             return {};
         }
 
-        /* Merge duplicate (position, normal, texture coordinate) triples so the
-           mesh can be indexed. All three have to be part of the key: the same
-           position needs separate vertices where two faces disagree on the
-           normal (hard edges) or on the UV (texture seams).
-
-           An open-addressing table instead of a std::map: one flat allocation
-           rather than a heap node per corner, and probing rather than a tree
-           walk. Vertices are still appended in first-seen order, so the mesh is
-           as deterministic as before. The table is at least one slot per corner
-           plus one, so even a file where no corner repeats -- the worst case,
-           every corner its own vertex -- cannot fill it. */
         /* Repair: a triangle that uses the same position twice has no area, so
            drop it. Done as an in-place compaction of the corner list, which
            keeps the merging loop below as tight as it was -- routing the merge
@@ -428,11 +417,6 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         }
         faceVertices.resize(writeIndex);
 
-        std::size_t tableSize = 16;
-        while(tableSize <= faceVertices.size()) tableSize <<= 1;
-        std::vector<UnsignedInt> slots(tableSize, 0); /* 0 = empty, otherwise index + 1 */
-        const std::size_t slotMask = tableSize - 1;
-
         /* One entry per vertex, holding the three source indices it was built
            from; the attribute values are looked up at the end, which keeps this
            array at 12 bytes per vertex instead of 32 */
@@ -442,37 +426,73 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         std::vector<UnsignedInt> indices;
         indices.reserve(faceVertices.size());
 
-        for(const FaceVertex& corner: faceVertices) {
-            /* The indices are small and mostly sequential, so multiplying each
-               by a different odd constant and folding the high bits down
-               spreads them well enough for linear probing */
-            UnsignedLong hash =
-                UnsignedLong(UnsignedInt(corner.position))*0x9E3779B185EBCA87ull ^
-                UnsignedLong(UnsignedInt(corner.normal))*0xC2B2AE3D27D4EB4Full ^
-                UnsignedLong(UnsignedInt(corner.textureCoordinate))*0x165667B19E3779F9ull;
-            hash ^= hash >> 31;
-
-            std::size_t slot = std::size_t(hash) & slotMask;
-            UnsignedInt index = ~UnsignedInt{};
-            while(const UnsignedInt entry = slots[slot]) {
-                const FaceVertex& candidate = vertices[entry - 1];
-                if(candidate.position == corner.position &&
-                   candidate.normal == corner.normal &&
-                   candidate.textureCoordinate == corner.textureCoordinate) {
-                    index = entry - 1;
-                    break;
+        if(normals.empty() && textureCoordinates.empty()) {
+            /* No vt/vn in the file at all -- which is what a scan or a decimated
+               export is -- so a corner's key is nothing but its position index.
+               Then the merge is a direct lookup: one array indexed by position
+               instead of a hash table with a slot per corner. On a 1.4 GB scan
+               that is ~50 MB and a single memory access per corner, against
+               537 MB and a probe. */
+            std::vector<UnsignedInt> positionToVertex(positions.size(), ~UnsignedInt{});
+            vertices.reserve(positions.size());
+            for(const FaceVertex& corner: faceVertices) {
+                UnsignedInt& vertex = positionToVertex[UnsignedInt(corner.position)];
+                if(vertex == ~UnsignedInt{}) {
+                    vertex = UnsignedInt(vertices.size());
+                    vertices.push_back(corner);
                 }
-                slot = (slot + 1) & slotMask;
+                indices.push_back(vertex);
             }
 
-            if(index == ~UnsignedInt{}) {
-                index = UnsignedInt(vertices.size());
-                vertices.push_back(corner);
-                slots[slot] = index + 1;
-                if(corner.textureCoordinate >= 0) hasTextureCoordinates = true;
-            }
+        } else {
+            /* Merge duplicate (position, normal, texture coordinate) triples so
+               the mesh can be indexed. All three have to be part of the key: the
+               same position needs separate vertices where two faces disagree on
+               the normal (hard edges) or on the UV (texture seams).
 
-            indices.push_back(index);
+               An open-addressing table instead of a std::map: one flat
+               allocation rather than a heap node per corner, and probing rather
+               than a tree walk. Vertices are appended in first-seen order, so
+               the mesh is as deterministic as before. The table has at least one
+               slot per corner plus one, so even a file where no corner repeats
+               -- every corner its own vertex -- cannot fill it. */
+            std::size_t tableSize = 16;
+            while(tableSize <= faceVertices.size()) tableSize <<= 1;
+            std::vector<UnsignedInt> slots(tableSize, 0); /* 0 = empty, else index + 1 */
+            const std::size_t slotMask = tableSize - 1;
+
+            for(const FaceVertex& corner: faceVertices) {
+                /* The indices are small and mostly sequential, so multiplying
+                   each by a different odd constant and folding the high bits down
+                   spreads them well enough for linear probing */
+                UnsignedLong hash =
+                    UnsignedLong(UnsignedInt(corner.position))*0x9E3779B185EBCA87ull ^
+                    UnsignedLong(UnsignedInt(corner.normal))*0xC2B2AE3D27D4EB4Full ^
+                    UnsignedLong(UnsignedInt(corner.textureCoordinate))*0x165667B19E3779F9ull;
+                hash ^= hash >> 31;
+
+                std::size_t slot = std::size_t(hash) & slotMask;
+                UnsignedInt index = ~UnsignedInt{};
+                while(const UnsignedInt entry = slots[slot]) {
+                    const FaceVertex& candidate = vertices[entry - 1];
+                    if(candidate.position == corner.position &&
+                       candidate.normal == corner.normal &&
+                       candidate.textureCoordinate == corner.textureCoordinate) {
+                        index = entry - 1;
+                        break;
+                    }
+                    slot = (slot + 1) & slotMask;
+                }
+
+                if(index == ~UnsignedInt{}) {
+                    index = UnsignedInt(vertices.size());
+                    vertices.push_back(corner);
+                    slots[slot] = index + 1;
+                    if(corner.textureCoordinate >= 0) hasTextureCoordinates = true;
+                }
+
+                indices.push_back(index);
+            }
         }
 
         if(stats) *stats = LoadStats{invalidFaces, degenerateTriangles};
