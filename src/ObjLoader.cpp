@@ -2,8 +2,8 @@
 
 #include <charconv>
 #include <cstring>
+#include <exception>
 #include <fstream>
-#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -206,7 +206,8 @@ void parseFaceVertex(const char*& p, const char* end, Int& position, Int& textur
 
 }  // namespace
 
-Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::string& error) {
+Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::string& error,
+                                              LoadStats* stats) {
     /* Problems are reported through @p error instead of exceptions, so a caller
        can keep showing the previous model when a load fails */
     LineReader reader{filename};
@@ -228,6 +229,11 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         };
         /* All face vertices of the file, already split into triangles */
         std::vector<FaceVertex> faceVertices;
+
+        /* What the repair in the merging step below threw away, so the caller
+           can mention it instead of silently showing a partial model */
+        UnsignedInt invalidFaces = 0;
+        UnsignedInt degenerateTriangles = 0;
 
         /* Lines arrive from a fixed-size buffer, so the loop below only moves
            pointers and a model file never has to be resident in one piece.
@@ -273,28 +279,62 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
             } else if(parseKeyword(cursor, lineEnd, "f", 1)) {
                 /* Gather the whole face and triangulate it with a triangle fan:
                    (0,1,2), (0,2,3), ... which is correct for the convex polygons
-                   Blender and most other exporters write */
+                   Blender and most other exporters write.
+
+                   A face with an index outside the v/vt/vn lists is dropped and
+                   counted, not fatal: this is a viewer, it should show what it
+                   can instead of refusing a model because one face is broken.
+
+                   UV and normal indices are ignored outright when the file has
+                   no vt/vn lists at all. Files that write `f 1//1` against
+                   normals they never define exist in the wild, and treating
+                   those references as errors would reject otherwise fine models
+                   -- Blender's importer does the same. */
                 std::vector<FaceVertex> face;
+                bool faceValid = true;
                 while((cursor = dropWhitespace(cursor, lineEnd)) != lineEnd && *cursor != '#') {
                     Int position, textureCoordinate, normal;
                     parseFaceVertex(cursor, lineEnd, position, textureCoordinate, normal);
 
-                    /* Validate against what was read so far; without this a
-                       malformed file would index out of bounds in the next
-                       steps */
+                    /* The only check the ingestion does: the indices address the
+                       v/vt/vn arrays and end up in the vertex keys, so they have
+                       to be in range before anything is stored */
                     const Int resolvedPosition = resolveIndex(position, positions.size());
-                    const Int resolvedNormal = resolveIndex(normal, normals.size());
-                    const Int resolvedTextureCoordinate = resolveIndex(textureCoordinate, textureCoordinates.size());
-                    if(resolvedPosition < 0 || resolvedPosition >= Int(positions.size()) ||
-                       resolvedNormal >= Int(normals.size()) ||
-                       resolvedTextureCoordinate >= Int(textureCoordinates.size()))
-                        throw std::runtime_error{"invalid vertex index"};
+                    if(resolvedPosition < 0 || resolvedPosition >= Int(positions.size())) {
+                        faceValid = false;
+                        break;
+                    }
+
+                    Int resolvedNormal = -1;
+                    if(!normals.empty()) {
+                        resolvedNormal = resolveIndex(normal, normals.size());
+                        if(resolvedNormal < 0 || resolvedNormal >= Int(normals.size())) {
+                            faceValid = false;
+                            break;
+                        }
+                    }
+
+                    Int resolvedTextureCoordinate = -1;
+                    if(!textureCoordinates.empty()) {
+                        resolvedTextureCoordinate = resolveIndex(textureCoordinate,
+                                                                 textureCoordinates.size());
+                        if(resolvedTextureCoordinate < 0 ||
+                           resolvedTextureCoordinate >= Int(textureCoordinates.size())) {
+                            faceValid = false;
+                            break;
+                        }
+                    }
 
                     face.push_back({resolvedPosition, resolvedNormal, resolvedTextureCoordinate});
 
                     /* Skip the rest of the token, in case a file writes more
                        than the three indices the format defines */
                     cursor = dropNonWhitespace(cursor, lineEnd);
+                }
+
+                if(!faceValid) {
+                    ++invalidFaces;
+                    continue;
                 }
 
                 for(std::size_t i = 2; i < face.size(); ++i) {
@@ -323,6 +363,28 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
            as deterministic as before. The table is at least one slot per corner
            plus one, so even a file where no corner repeats -- the worst case,
            every corner its own vertex -- cannot fill it. */
+        /* Repair: a triangle that uses the same position twice has no area, so
+           drop it. Done as an in-place compaction of the corner list, which
+           keeps the merging loop below as tight as it was -- routing the merge
+           through a per-corner helper instead cost ~8% of the whole load, far
+           more than this check is worth. */
+        std::size_t writeIndex = 0;
+        for(std::size_t i = 0; i != faceVertices.size(); i += 3) {
+            const FaceVertex a = faceVertices[i];
+            const FaceVertex b = faceVertices[i + 1];
+            const FaceVertex c = faceVertices[i + 2];
+            if(a.position == b.position ||
+               b.position == c.position ||
+               a.position == c.position) {
+                ++degenerateTriangles;
+                continue;
+            }
+            faceVertices[writeIndex++] = a;
+            faceVertices[writeIndex++] = b;
+            faceVertices[writeIndex++] = c;
+        }
+        faceVertices.resize(writeIndex);
+
         std::size_t tableSize = 16;
         while(tableSize <= faceVertices.size()) tableSize <<= 1;
         std::vector<UnsignedInt> slots(tableSize, 0); /* 0 = empty, otherwise index + 1 */
@@ -368,6 +430,15 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
             }
 
             indices.push_back(index);
+        }
+
+        if(stats) *stats = LoadStats{invalidFaces, degenerateTriangles};
+
+        /* Every face can be broken, in which case there is nothing to show. The
+           caller must not get an empty mesh -- it would index positions[0] */
+        if(indices.empty()) {
+            error = "No usable faces in " + filename;
+            return {};
         }
 
         /* The corners are of no further use, and on a big file they are the

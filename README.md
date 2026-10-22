@@ -109,6 +109,14 @@ and keeps the recorded numbers.
   peaks lower in memory, and no longer depends on the global locale (a
   comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
   reproduce them are in `tools/README.md`.
+
+  Broken files are repaired rather than refused, like Blender's importer: a face
+  whose indices point outside the v/vt/vn lists is dropped, a triangle that uses
+  the same position twice is dropped, and `ObjLoader::LoadStats` reports both so
+  the viewer can print how much of the file it had to skip. UV and normal
+  indices are ignored when the file defines no vt/vn list at all. Nothing else
+  is validated -- this is a previewer, and the mesh is not checked for
+  manifoldness, winding or duplicate faces.
 * `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
   [ufbx](https://github.com/ufbx/ufbx) single-file loader. Magnum 2020.06 has no
   native FBX reader (its plugin lives in a separate vcpkg port and needs DLLs

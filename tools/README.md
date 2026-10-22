@@ -45,14 +45,14 @@ the process working set high-water mark, not the mesh itself.
 | File | Size | iostream parser | now | speedup | peak memory |
 | --- | --- | --- | --- | --- | --- |
 | `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 1.0 ms | 4.7x | 5 MB |
-| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.6 ms | 5.7x | 6 MB |
-| `tris_100k.obj` | 7.0 MB | 542 ms | 93 ms | 5.8x | 23 MB (was 28) |
-| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 127 ms | 7.3x | 25 MB (was 31) |
-| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 161 ms | 8.3x | 28 MB (was 38) |
-| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1433 ms | 6.6x | 173 MB (was 265) |
-| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 2839 ms | 6.7x | 342 MB (was 526) |
+| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.7 ms | 5.4x | 6 MB |
+| `tris_100k.obj` | 7.0 MB | 542 ms | 100 ms | 5.4x | 23 MB (was 28) |
+| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 139 ms | 6.7x | 25 MB (was 31) |
+| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 171 ms | 7.8x | 28 MB (was 38) |
+| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1459 ms | 6.4x | 173 MB (was 265) |
+| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 2970 ms | 6.4x | 342 MB (was 526) |
 
-That is 117-123 MB/s on the large files. Blender's own importer manages
+That is 113-117 MB/s on the large files. Blender's own importer manages
 167.7 MB/s on `suzanne_subd4.obj` and 151.7 MB/s on `grid_1m_quads.obj`
 (measured through `bpy.ops.wm.obj_import`, which also builds a heavier
 corner-based mesh on top).

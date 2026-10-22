@@ -252,9 +252,12 @@ bool ModelViewer::loadModel(const std::string& filename) {
     std::string error;
     /* Pick the loader by extension; anything that isn't .fbx goes through the
        OBJ loader, so extensionless files keep working as before */
+    /* The OBJ loader repairs instead of refusing a file; keep what it had to
+       drop so a partial model doesn't look like a complete one */
+    ObjLoader::LoadStats objStats;
     Containers::Optional<Trade::MeshData> meshData =
         lowercaseExtension(filename) == ".fbx" ?
-            FbxLoader::loadFbx(filename, error) : ObjLoader::loadObj(filename, error);
+            FbxLoader::loadFbx(filename, error) : ObjLoader::loadObj(filename, error, &objStats);
     if(!meshData) {
         Debug{} << error.c_str();
         return false;
@@ -271,13 +274,32 @@ bool ModelViewer::loadModel(const std::string& filename) {
         min = Math::min(min, positions[i]);
         max = Math::max(max, positions[i]);
     }
+    /* A single NaN or infinite coordinate poisons min/max and, through them, the
+       whole transform -- the model then disappears without a word. Rebuild the
+       box from the finite positions in that case; the check costs nothing on
+       files that are fine, which is all of them in practice. */
+    auto isFinite = [](const Vector3& v) {
+        return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z());
+    };
+    Vector3 center = (min + max)*0.5f;
+    Float radius = (max - min).length()*0.5f;
+    if(!isFinite(center) || !std::isfinite(radius)) {
+        bool found = false;
+        for(std::size_t i = 0; i != positions.size(); ++i) {
+            if(!isFinite(positions[i])) continue;
+            min = found ? Math::min(min, positions[i]) : positions[i];
+            max = found ? Math::max(max, positions[i]) : positions[i];
+            found = true;
+        }
+        center = found ? Vector3{(min + max)*0.5f} : Vector3{0.0f};
+        radius = found ? (max - min).length()*0.5f : 0.0f;
+    }
+
     /* scaling * translation, applied as scale(translate(p)): the bounding box
        center first moves to the origin, then half of the box diagonal is scaled
        to 1. A sphere around the box has exactly that radius, so the model fits
        into a unit sphere no matter how it's oriented. The 1/radius guard keeps
        degenerate (zero-size) models from producing an infinite scale. */
-    const Vector3 center = (min + max)*0.5f;
-    const Float radius = (max - min).length()*0.5f;
     const Matrix4 model = Matrix4::scaling(Vector3{radius > 0.0f ? 1.0f/radius : 1.0f})*
         Matrix4::translation(-center);
 
@@ -292,6 +314,13 @@ bool ModelViewer::loadModel(const std::string& filename) {
     Debug{} << "Loaded" << filename.c_str() << "with" << positions.size() << "vertices and"
             << meshData->indexCount() << "indices, UVs:"
             << (meshData->hasAttribute(Trade::MeshAttribute::TextureCoordinates) ? "yes" : "no");
+
+    /* The loader repairs instead of refusing a file, so say what it had to drop
+       -- a partial model shouldn't look like a complete one */
+    if(objStats.invalidFaces || objStats.degenerateTriangles)
+        Warning{} << "Skipped" << objStats.invalidFaces << "faces with invalid indices and"
+                  << objStats.degenerateTriangles << "degenerate triangles in"
+                  << filename.c_str();
 
     /* Only replace the previous model once everything succeeded -- that's what
        makes a failed drag & drop a no-op instead of clearing the view */
