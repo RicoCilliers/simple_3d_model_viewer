@@ -68,6 +68,18 @@ target_link_libraries(model_viewer PRIVATE
 # Corrade, ...) are copied next to the executable so it can be run straight from
 # the build directory. vcpkg usually does that on its own, this is just a safety
 # net.
+# Benchmark for the OBJ loader, see tools/README.md. It loads a file a few
+# times, reports timings and peak memory, and prints a hash over the resulting
+# mesh so a rewrite can be checked for byte-identical output.
+add_executable(obj_loader_bench
+    tools/bench_obj.cpp
+    src/ObjLoader.cpp)
+# The benchmark lives in tools/ while the loader header lives in src/
+target_include_directories(obj_loader_bench PRIVATE src)
+target_link_libraries(obj_loader_bench PRIVATE
+    Corrade::Utility
+    Magnum::Trade)
+
 add_custom_command(TARGET model_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_RUNTIME_DLLS:model_viewer>
