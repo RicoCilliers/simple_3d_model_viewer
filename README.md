@@ -101,11 +101,13 @@ and keeps the recorded numbers.
   model centering/scaling. File drops are handled by overriding
   `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
   has no dedicated drop event).
-* `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. The
-  file is read into memory once and then scanned with pointers, `memcmp` keyword
+* `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
+  arrive through a 1 MB buffer and are scanned with pointers, `memcmp` keyword
   matching and `std::from_chars` instead of `std::getline`/`std::istringstream`/
-  `std::stoi`, which is ~5x faster and no longer depends on the global locale
-  (a comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
+  `std::stoi`, and duplicate corners are merged through a flat open-addressing
+  table instead of a `std::map`. That is 5-8x faster than the iostream version,
+  peaks lower in memory, and no longer depends on the global locale (a
+  comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
   reproduce them are in `tools/README.md`.
 * `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
   [ufbx](https://github.com/ufbx/ufbx) single-file loader. Magnum 2020.06 has no

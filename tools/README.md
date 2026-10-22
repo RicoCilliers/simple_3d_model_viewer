@@ -33,31 +33,42 @@ bench\grid_1m_quads.obj  167.4 MB  1822.1 ms  91.9 MB/s  v=1002001  i=6000000  3
 ```
 
 **The hash is the useful part.** A loader rewrite has to produce the same mesh,
-so the hash must not move -- that is a much stronger check than comparing
-vertex counts, and it caught nothing so far only because it was added before
-the parser rewrite, which is the point. Vertex order is first-seen order, so it
-is stable as long as the file is read in order.
+so the hash must not move -- a much stronger check than comparing vertex counts.
+Vertex order is first-seen order, which is why it is stable across
+implementations as long as the file is read in order.
 
-### Numbers recorded so far (MSVC 19.51, Release, RTX 3090 machine, warm cache)
+### Numbers recorded so far (MSVC 19.51, Release, warm cache)
 
-| File | Size | iostream parser | pointer parser | speedup |
-| --- | --- | --- | --- | --- |
-| `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 1.3 ms | 3.6x |
-| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.8 ms | 5.1x |
-| `tris_100k.obj` | 7.0 MB | 542 ms | 137 ms | 4.0x |
-| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 176 ms | 5.3x |
-| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 224 ms | 5.9x |
-| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1822 ms | 5.2x |
+Compared against the iostream-based loader that was replaced; peak memory is
+the process working set high-water mark, not the mesh itself.
 
-Blender's own importer manages 167.7 MB/s on `suzanne_subd4.obj` and
-151.7 MB/s on `grid_1m_quads.obj` (measured through `bpy.ops.wm.obj_import`,
-which also builds a heavier corner-based mesh).
+| File | Size | iostream parser | now | speedup | peak memory |
+| --- | --- | --- | --- | --- | --- |
+| `test_geometry/model.obj` | 0.06 MB | 4.7 ms | 1.0 ms | 4.7x | 5 MB |
+| `grid_1k_quads.obj` | 0.14 MB | 9.1 ms | 1.6 ms | 5.7x | 6 MB |
+| `tris_100k.obj` | 7.0 MB | 542 ms | 93 ms | 5.8x | 23 MB (was 28) |
+| `grid_100k_quads.obj` | 15.7 MB | 928 ms | 127 ms | 7.3x | 25 MB (was 31) |
+| `suzanne_subd4.obj` | 19.3 MB | 1330 ms | 161 ms | 8.3x | 28 MB (was 38) |
+| `grid_1m_quads.obj` | 167.4 MB | 9393 ms | 1433 ms | 6.6x | 173 MB (was 265) |
+| `grid_2m_quads.obj` | 347.8 MB | 19145 ms | 2839 ms | 6.7x | 342 MB (was 526) |
 
-Peak memory is roughly unchanged for small files (5 MB process baseline, 45 MB
-for the 19 MB Suzanne). For `grid_1m_quads.obj` it went from 265 MB to 318 MB:
-the 167 MB file buffer is now resident during parsing. Reading in chunks rather
-than all at once would remove that again, and the remaining big win on that
-axis is replacing the `std::map` that merges face corners with a flat hash
-table -- see the plan discussed with the project owner.
+That is 117-123 MB/s on the large files. Blender's own importer manages
+167.7 MB/s on `suzanne_subd4.obj` and 151.7 MB/s on `grid_1m_quads.obj`
+(measured through `bpy.ops.wm.obj_import`, which also builds a heavier
+corner-based mesh on top).
+
+Peak memory is below what the iostream loader needed on every file, even though
+the mesh that comes out is identical: the file is read through a 1 MB buffer
+instead of being resident whole, and the corner merge uses one flat
+open-addressing table instead of a `std::map` node per corner. What is left is
+mostly the fan-triangulated corner array -- six corners for a quad that has
+four -- so storing polygons and triangulating while writing the index buffer
+would take another ~50 MB off the 2M case.
+
+The 2M case is not part of the default file set; it was made with
+
+```bat
+python -c "import sys; sys.path.insert(0,'tools'); import make_bench_obj; make_bench_obj.write_grid('bench/grid_2m_quads.obj', 1414)"
+```
 
 `peak=` is Windows-only; elsewhere the line ends in `peak=n/a`.

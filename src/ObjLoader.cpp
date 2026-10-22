@@ -3,11 +3,9 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -95,25 +93,83 @@ bool parseFloat(const char*& p, const char* end, Float& value) {
     return true;
 }
 
-/** @brief Reads the whole file into memory
+/** @brief Reads a file line by line through a fixed-size buffer
  *
- * Returns @ref Corrade::Containers::NullOpt if it can't be opened or read. The
- * parser then works on pointers into this buffer instead of allocating a string
- * per line and per token.
+ * The parser needs one line at a time, so there is no reason to hold a whole
+ * model file in memory: this keeps a chunk and carries the tail of a line that
+ * got cut off by a chunk boundary over to the next read, which is the only
+ * tricky part. Lines are returned without their newline and without a trailing
+ * @cb{.obj} \\r @ce being stripped, because the tokenizer treats every byte up
+ * to space as whitespace anyway.
  */
-Containers::Optional<Containers::Array<char>> readFile(const std::string& filename) {
-    std::ifstream file{filename, std::ios::binary};
-    if(!file) return {};
+class LineReader {
+    public:
+        explicit LineReader(const std::string& filename):
+            _file{filename, std::ios::binary}, _buffer(chunkSize) {}
 
-    file.seekg(0, std::ios::end);
-    const std::streamoff size = file.tellg();
-    if(size < 0) return {};
-    file.seekg(0, std::ios::beg);
+        /** Whether the file could be opened */
+        explicit operator bool() const { return bool(_file); }
 
-    Containers::Array<char> data{std::size_t(size)};
-    if(size && !file.read(data.data(), size)) return {};
-    return data;
-}
+        /** @brief Next line, or @cpp false @ce at the end of the file */
+        bool next(const char*& begin, const char*& end) {
+            while(true) {
+                if(_consume != _size) {
+                    char* const data = _buffer.data();
+                    const char* const newline = static_cast<const char*>(
+                        std::memchr(data + _consume, '\n', _size - _consume));
+                    if(newline) {
+                        begin = data + _consume;
+                        end = newline;
+                        _consume = std::size_t(newline - data) + 1;
+                        return true;
+                    }
+                    if(_eof) {
+                        /* Last line, without a trailing newline */
+                        begin = data + _consume;
+                        end = data + _size;
+                        _consume = _size;
+                        return true;
+                    }
+
+                } else if(_eof) {
+                    return false;
+                }
+
+                /* Move the beginning of the unfinished line to the front and
+                   read another chunk behind it */
+                if(_consume) {
+                    std::memmove(_buffer.data(), _buffer.data() + _consume, _size - _consume);
+                    _size -= _consume;
+                    _consume = 0;
+                }
+                if(_size == _buffer.size()) {
+                    /* A single line longer than the chunk: an n-gon with
+                       thousands of corners, or a very long comment */
+                    _buffer.resize(_buffer.size()*2);
+                }
+
+                const std::size_t space = _buffer.size() - _size;
+                _file.read(_buffer.data() + _size, std::streamsize(space));
+                const std::size_t read = std::size_t(_file.gcount());
+                _size += read;
+                /* A short read means the file ended */
+                if(read != space) _eof = true;
+            }
+        }
+
+    private:
+        /* Big enough that the per-chunk overhead disappears, small enough to
+           stay out of the way of the mesh data */
+        static constexpr std::size_t chunkSize = 1 << 20;
+
+        std::ifstream _file;
+        std::vector<char> _buffer;
+        /** Valid bytes in @ref _buffer */
+        std::size_t _size = 0;
+        /** Offset of the start of the next line in @ref _buffer */
+        std::size_t _consume = 0;
+        bool _eof = false;
+};
 
 /** @brief Resolve a 1-based OBJ index
  *
@@ -153,8 +209,8 @@ void parseFaceVertex(const char*& p, const char* end, Int& position, Int& textur
 Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::string& error) {
     /* Problems are reported through @p error instead of exceptions, so a caller
        can keep showing the previous model when a load fails */
-    Containers::Optional<Containers::Array<char>> fileData = readFile(filename);
-    if(!fileData) {
+    LineReader reader{filename};
+    if(!reader) {
         error = "Cannot open " + filename;
         return {};
     }
@@ -173,18 +229,16 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         /* All face vertices of the file, already split into triangles */
         std::vector<FaceVertex> faceVertices;
 
-        /* The file is in memory, so the loop below only moves pointers: no
-           stream per line, no string per token. Dispatch on the first character
-           keeps the common lines cheap; anything unrecognized is skipped by not
-           matching a keyword -- comments, materials, groups, smoothing groups,
-           object names and so on are all ignored. */
-        const char* p = fileData->data();
-        const char* const end = p + fileData->size();
-        while(p != end) {
-            const char* lineEnd = static_cast<const char*>(std::memchr(p, '\n', std::size_t(end - p)));
-            if(!lineEnd) lineEnd = end;
-            const char* cursor = dropWhitespace(p, lineEnd);
-            p = lineEnd == end ? end : lineEnd + 1;
+        /* Lines arrive from a fixed-size buffer, so the loop below only moves
+           pointers and a model file never has to be resident in one piece.
+           Dispatch on the first character keeps the common lines cheap;
+           anything unrecognized is skipped by not matching a keyword --
+           comments, materials, groups, smoothing groups, object names and so on
+           are all ignored. */
+        const char* line;
+        const char* lineEnd;
+        while(reader.next(line, lineEnd)) {
+            const char* cursor = dropWhitespace(line, lineEnd);
 
             /* An empty line is more common than any keyword in a hand-edited
                file, so check for it before the keyword comparisons */
@@ -251,12 +305,6 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
             }
         }
 
-        /* Nothing below looks at the file again, and on a large file the buffer
-           is the biggest single allocation there is -- release it before the
-           merging and packing steps so the peak stays roughly what the mesh
-           itself needs */
-        fileData = Containers::NullOpt;
-
         /* Also catches files that aren't OBJ at all -- they simply have no
            faces */
         if(faceVertices.empty()) {
@@ -267,63 +315,93 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         /* Merge duplicate (position, normal, texture coordinate) triples so the
            mesh can be indexed. All three have to be part of the key: the same
            position needs separate vertices where two faces disagree on the
-           normal (hard edges) or on the UV (texture seams). A std::map is plenty
-           fast for viewer-sized files and keeps the vertex order deterministic.
-         */
-        std::map<std::tuple<Int, Int, Int>, UnsignedInt> uniqueVertices;
-        std::vector<UnsignedInt> sourcePositions;
-        std::vector<Vector3> vertexNormals;
-        std::vector<Vector2> vertexTextureCoordinates;
+           normal (hard edges) or on the UV (texture seams).
+
+           An open-addressing table instead of a std::map: one flat allocation
+           rather than a heap node per corner, and probing rather than a tree
+           walk. Vertices are still appended in first-seen order, so the mesh is
+           as deterministic as before. The table is at least one slot per corner
+           plus one, so even a file where no corner repeats -- the worst case,
+           every corner its own vertex -- cannot fill it. */
+        std::size_t tableSize = 16;
+        while(tableSize <= faceVertices.size()) tableSize <<= 1;
+        std::vector<UnsignedInt> slots(tableSize, 0); /* 0 = empty, otherwise index + 1 */
+        const std::size_t slotMask = tableSize - 1;
+
+        /* One entry per vertex, holding the three source indices it was built
+           from; the attribute values are looked up at the end, which keeps this
+           array at 12 bytes per vertex instead of 32 */
+        std::vector<FaceVertex> vertices;
         bool hasTextureCoordinates = false;
+
         std::vector<UnsignedInt> indices;
         indices.reserve(faceVertices.size());
-        for(const FaceVertex& vertex: faceVertices) {
-            const std::tuple<Int, Int, Int> key{vertex.position, vertex.normal, vertex.textureCoordinate};
-            auto found = uniqueVertices.find(key);
-            if(found == uniqueVertices.end()) {
-                found = uniqueVertices.emplace(key, UnsignedInt(sourcePositions.size())).first;
-                sourcePositions.push_back(UnsignedInt(vertex.position));
-                /* Missing attributes are stored as zeros for now; normals are
-                   replaced below if the file has none at all, and the UV
-                   attribute is only emitted if at least one face used it */
-                vertexNormals.push_back(vertex.normal >= 0 ? normals[vertex.normal] : Vector3{0.0f});
-                vertexTextureCoordinates.push_back(vertex.textureCoordinate >= 0 ?
-                    textureCoordinates[vertex.textureCoordinate] : Vector2{0.0f});
-                if(vertex.textureCoordinate >= 0) hasTextureCoordinates = true;
+
+        for(const FaceVertex& corner: faceVertices) {
+            /* The indices are small and mostly sequential, so multiplying each
+               by a different odd constant and folding the high bits down
+               spreads them well enough for linear probing */
+            UnsignedLong hash =
+                UnsignedLong(UnsignedInt(corner.position))*0x9E3779B185EBCA87ull ^
+                UnsignedLong(UnsignedInt(corner.normal))*0xC2B2AE3D27D4EB4Full ^
+                UnsignedLong(UnsignedInt(corner.textureCoordinate))*0x165667B19E3779F9ull;
+            hash ^= hash >> 31;
+
+            std::size_t slot = std::size_t(hash) & slotMask;
+            UnsignedInt index = ~UnsignedInt{};
+            while(const UnsignedInt entry = slots[slot]) {
+                const FaceVertex& candidate = vertices[entry - 1];
+                if(candidate.position == corner.position &&
+                   candidate.normal == corner.normal &&
+                   candidate.textureCoordinate == corner.textureCoordinate) {
+                    index = entry - 1;
+                    break;
+                }
+                slot = (slot + 1) & slotMask;
             }
 
-            indices.push_back(found->second);
+            if(index == ~UnsignedInt{}) {
+                index = UnsignedInt(vertices.size());
+                vertices.push_back(corner);
+                slots[slot] = index + 1;
+                if(corner.textureCoordinate >= 0) hasTextureCoordinates = true;
+            }
+
+            indices.push_back(index);
         }
+
+        /* The corners are of no further use, and on a big file they are the
+           largest block of memory in the loader */
+        std::vector<FaceVertex>().swap(faceVertices);
 
         /* If the file has no normals, generate smooth ones from the triangles.
            They're accumulated per position (not per vertex) so that UV seams
-           don't introduce a shading discontinuity. */
+           don't introduce a shading discontinuity, and picked up again when the
+           vertices are packed below. */
+        std::vector<Vector3> generatedNormals;
         if(normals.empty()) {
-            std::vector<Vector3> positionNormals(positions.size(), Vector3{0.0f});
+            generatedNormals.assign(positions.size(), Vector3{0.0f});
             for(std::size_t i = 0; i != indices.size(); i += 3) {
-                const UnsignedInt a = sourcePositions[indices[i]];
-                const UnsignedInt b = sourcePositions[indices[i + 1]];
-                const UnsignedInt c = sourcePositions[indices[i + 2]];
+                const UnsignedInt a = UnsignedInt(vertices[indices[i]].position);
+                const UnsignedInt b = UnsignedInt(vertices[indices[i + 1]].position);
+                const UnsignedInt c = UnsignedInt(vertices[indices[i + 2]].position);
 
                 /* Deliberately not normalized so that bigger triangles
                    contribute more to the resulting vertex normal */
                 const Vector3 normal = Math::cross(positions[b] - positions[a],
                                                    positions[c] - positions[a]);
-                positionNormals[a] += normal;
-                positionNormals[b] += normal;
-                positionNormals[c] += normal;
+                generatedNormals[a] += normal;
+                generatedNormals[b] += normal;
+                generatedNormals[c] += normal;
             }
 
-            for(Vector3& normal: positionNormals) {
+            for(Vector3& normal: generatedNormals) {
                 /* A position that only belongs to degenerate (zero-area)
                    triangles has a zero-length sum; give it an arbitrary
                    direction instead of dividing by zero */
                 const Float length = normal.length();
                 normal = length > 0.0f ? normal/length : Vector3::zAxis();
             }
-
-            for(std::size_t i = 0; i != vertexNormals.size(); ++i)
-                vertexNormals[i] = positionNormals[sourcePositions[i]];
         }
 
         /* Trade::MeshData describes one contiguous block of vertex memory, so
@@ -335,7 +413,7 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
            These views only fill the buffer and describe the attributes;
            MeshData takes over the buffer and stores the attributes relative to
            it, so nothing dangles once the local vectors above go away. */
-        const std::size_t vertexCount = sourcePositions.size();
+        const std::size_t vertexCount = vertices.size();
         const std::size_t positionByteCount = vertexCount*sizeof(Vector3);
         const std::size_t normalByteCount = vertexCount*sizeof(Vector3);
         const std::size_t textureCoordinateByteCount =
@@ -347,15 +425,21 @@ Containers::Optional<Trade::MeshData> loadObj(const std::string& filename, std::
         const Containers::ArrayView<Vector3> vertexNormalsView{
             reinterpret_cast<Vector3*>(vertexData.data() + positionByteCount), vertexCount};
         for(std::size_t i = 0; i != vertexCount; ++i) {
-            vertexPositions[i] = positions[sourcePositions[i]];
-            vertexNormalsView[i] = vertexNormals[i];
+            const FaceVertex& vertex = vertices[i];
+            vertexPositions[i] = positions[UnsignedInt(vertex.position)];
+            /* A corner whose face didn't write a normal gets a zero one; if the
+               file has no normals at all they were generated above */
+            vertexNormalsView[i] = generatedNormals.empty() ?
+                (vertex.normal >= 0 ? normals[vertex.normal] : Vector3{0.0f}) :
+                generatedNormals[UnsignedInt(vertex.position)];
         }
         if(hasTextureCoordinates) {
             const Containers::ArrayView<Vector2> uvView{
                 reinterpret_cast<Vector2*>(vertexData.data() + positionByteCount + normalByteCount),
                 vertexCount};
             for(std::size_t i = 0; i != vertexCount; ++i)
-                uvView[i] = vertexTextureCoordinates[i];
+                uvView[i] = vertices[i].textureCoordinate >= 0 ?
+                    textureCoordinates[vertices[i].textureCoordinate] : Vector2{0.0f};
         }
 
         /* 4-byte indices are enough for any mesh this loader will ever see;
