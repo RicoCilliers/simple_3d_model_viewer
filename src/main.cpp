@@ -225,7 +225,10 @@ ModelViewer::ModelViewer(const Arguments& arguments):
     /* Without a depth test the triangles would be drawn in file order, with
        the ones further away sometimes covering the closer ones */
     GL::Renderer::enable(GL::Renderer::Feature::DepthTest);
-    GL::Renderer::setClearColor(Color4{0.11f, 0.12f, 0.14f, 1.0f});
+    /* 50% grey. The window isn't an sRGB-encoded surface, so the value reaches
+       the framebuffer as-is and comes out as 128/128/128 -- neutral enough that
+       neither the lit nor the shadowed side of a model disappears into it */
+    GL::Renderer::setClearColor(Color4{0.5f, 0.5f, 0.5f, 1.0f});
 
     /* Two lights. Their positions are in the same space as the transformed
        vertices handed to the shader (view space), where the model sits at the
