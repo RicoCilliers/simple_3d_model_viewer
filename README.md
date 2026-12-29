@@ -2,7 +2,7 @@
 
 A small, fast viewer for 3D models on Windows and Linux. It is a single file that runs without installing anything, and it opens OBJ, FBX, glTF (`.glb` and `.gltf`) and STL.
 
-![the viewer showing test_geometry/model.obj](docs/screenshot.png)
+![the viewer showing a detailed sculpture of a winged creature](docs/screenshot.png)
 
 ## Download
 
