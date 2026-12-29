@@ -10,7 +10,7 @@ places to show one:
 | Where it shows up                                                   | What serves it                                   |
 | ------------------------------------------------------------------- | ------------------------------------------------ |
 | Explorer, shortcuts, pinned taskbar entry, "open with" dialog, default-app entry | `viewer.ico` compiled into the .exe by `viewer.rc` |
-| Title bar, Alt+Tab, taskbar button of the running window            | `src/WindowIconData.{h,cpp}`, set on the SDL window |
+| Title bar, Alt+Tab, taskbar button of the running window            | `src/WindowIconData.{h,cpp}`, set on the window |
 
 The first one is a Windows resource (`RT_GROUP_ICON`), which is why it has to be
 a `.ico` and why it only exists on Windows -- `CMakeLists.txt` compiles the
@@ -22,7 +22,7 @@ size.
 The second one can't reuse the `.ico`: that would need an icon decoder at
 runtime, and linking one in just for this would defeat the point of the viewer
 (a single executable). Instead the same artwork is baked in as a 64×64 RGBA
-array and handed to `SDL_SetWindowIcon()` at startup.
+array and handed to `glfwSetWindowIcon()` at startup.
 
 ## Re-rendering the artwork
 
@@ -57,8 +57,4 @@ don't fit.
 * Per-file-type icons (`.obj`/`.fbx` files looking different from the
   executable) would need a `DefaultIcon` entry in the registry, they can't come
   from the executable.
-* Magnum 2020.06's `Sdl2Application::setWindowIcon()` doesn't work with SDL 2.30
-  and newer: it flips the image into a view with a negative stride, which
-  `SDL_CreateRGBSurfaceWithFormatFrom()` now rejects, so the icon silently never
-  appears. `applyWindowIcon()` in `src/main.cpp` builds the surface itself for
-  that reason.
+* Wayland has no window icons set by the program. A Linux desktop takes them from a `.desktop` file, which the project doesn't have yet.

@@ -10,7 +10,7 @@ namespace WindowIconData {
 /** Edge length of the window icon in pixels */
 constexpr int Size = 64;
 
-/** RGBA8 pixels, top-down, as SDL surfaces store them */
+/** RGBA8 pixels, top-down */
 extern const unsigned char Pixels[Size*Size*4];
 
 }  // namespace WindowIconData

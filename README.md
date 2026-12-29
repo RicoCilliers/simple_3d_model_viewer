@@ -1,76 +1,65 @@
 # Simple 3D model viewer
 
-A minimal C++ OpenGL viewer for Windows and Linux that displays a single model
-file in a window. It reads OBJ, FBX, glTF (`.glb` and `.gltf`) and STL. The few
-libraries it uses are part of this repository, so there is nothing else to
-install.
+A small, fast viewer for 3D models on Windows and Linux. It is a single file that runs without installing anything, and it opens OBJ, FBX, glTF (`.glb` and `.gltf`) and STL.
 
 ![the viewer showing test_geometry/model.obj](docs/screenshot.png)
 
-## Controls
+## Using it
 
-Navigation follows Blender's default keymap, with the left button doing the same as
-the middle one. `F1` shows the controls in the viewer.
+Drop a model into the window, press `Ctrl+O`, or drop a file onto the program itself. Loading another file replaces the current model.
 
-| Input                     | Action                   |
-| ------------------------- | ------------------------ |
-| left / middle drag        | orbit                    |
-| shift + left / middle drag, right drag | pan         |
-| ctrl + left / middle drag | zoom                     |
-| mouse wheel               | zoom, 1.2x per notch     |
-| drag & drop, `Ctrl+O`     | load / replace the model |
-| `numpad .` / `Home`       | frame the model          |
-| `U`                       | switch between Y and Z up |
-| `F1`                      | controls, then licences  |
-| `Esc`                     | quit                     |
+| Input | Action |
+| --- | --- |
+| left or middle drag | orbit |
+| right drag, or `Shift` + left or middle drag | pan |
+| mouse wheel, or `Ctrl` + left or middle drag | zoom |
+| `Home` or numpad `.` | fit the model into the window |
+| `U` | switch between Y and Z pointing up |
+| `Ctrl+O` | open a file |
+| `F1` | show the controls, press again for the licences |
+| `Esc` | quit |
 
-## Dependencies
+The middle button works like in Blender.
 
-| Dependency | Version | Licence | How | What it does here |
-| --- | --- | --- | --- | --- |
-| [GLFW](https://www.glfw.org) | 3.5.1 | zlib | vendored | window, OpenGL context, input, file drops |
-| [glad](https://github.com/Dav1dde/glad) | 2.0.0-beta | CC0, Apache-2.0 and MIT | vendored | loading the OpenGL functions, comes with GLFW |
-| [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
-| [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
-| [Go Mono](https://go.dev/blog/go-fonts) | v0.49.0 | BSD-3-Clause | as pictures | the on-screen text |
-| [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15+ | MIT | vendored | glTF parsing |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | vendored | decompressing glTF buffers |
-| OpenGL | 3.3 | -- | graphics driver | rendering |
+Files load in the background, so the window stays usable meanwhile. A file that can't be loaded gives a message and leaves the current model alone. If a model has broken faces, they are left out and the window title says how many.
 
-Everything vendored is linked statically, the C++ runtime included, so the
-executable is the whole application: it runs on its own, with nothing to install.
-On Linux it only needs the C library, and at least the version of the machine it
-was built on. `third_party/README.md` pins each library, records the licence and
-describes how to update it.
+From a terminal, pass the file as the first argument:
 
-Everything in this list is permissively licensed, which is deliberate: code can be
-read and adapted as long as the notice is kept. The notable exception is Blender,
-which is GPL-2.0-or-later -- its importer is where several OBJ ideas come from
-(pointer scanning, deferred repair, the `fast_float` choice), but no Blender code
-is copied.
+```bat
+model_viewer.exe D:\models\thing.fbx
+```
 
-Nothing else is needed -- the CMake project does not install anything and does
-not download anything.
+Without one the viewer opens empty, except in the root of this repository, where it shows `test_geometry/model.obj`.
+
+### What it shows
+
+Every model is drawn in the same plain material, as one mesh, to show its shape. Colours, textures, animation and skinning are ignored.
+
+| Format | Notes |
+| --- | --- |
+| OBJ | Polygons are triangulated. |
+| FBX | Binary and ASCII. The up axis comes from the file. |
+| glTF | Files compressed with meshoptimizer load. Ones that need Draco or GPU instancing are refused with a message. |
+| STL | Binary and ASCII. The format doesn't say which way is up, so Z is assumed. |
+
+### Requirements
+
+- OpenGL 3.3.
+- Windows 10 version 1903 or newer. On older versions, file names with non-English characters may not work.
+- On Linux, X11 or Wayland, and a C library at least as new as the one on the machine the viewer was built on. `Ctrl+O` needs `zenity` or `kdialog`.
 
 ## Building
 
-CMake 3.21+ is required, and on Windows MSVC (Visual Studio 2022/2026):
+All libraries are part of this repository, so nothing is downloaded and only a compiler and CMake 3.21 or newer are needed. The result is a single executable, `model_viewer`, in the build directory.
+
+**Windows**, with Visual Studio 2022 or newer, from its "x64 Native Tools Command Prompt":
 
 ```bat
-:: from a shell with the MSVC environment, e.g. after
-::   "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
-
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-Without Ninja, drop `-G Ninja` and let CMake pick the Visual Studio generator.
-
-A `build/` directory from when the libraries still came from vcpkg needs `--fresh`
-added to the first command once.
-
-On Linux GCC or Clang and the headers of the window system are needed, on Debian
-and Ubuntu:
+**Linux**, with GCC or Clang and the headers of the window system. On Debian and Ubuntu:
 
 ```sh
 sudo apt install build-essential cmake pkg-config xorg-dev libwayland-dev libxkbcommon-dev
@@ -78,151 +67,62 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-That makes an executable for both X11 and Wayland. `-DGLFW_BUILD_WAYLAND=OFF` or
-`-DGLFW_BUILD_X11=OFF` leaves one of them, and its headers, out.
+The executable works on both X11 and Wayland. `-DGLFW_BUILD_WAYLAND=OFF` or `-DGLFW_BUILD_X11=OFF` leaves one of them out, along with its headers.
 
-## Testing
+### Testing
 
-`loader_tests` loads the small files in `test_geometry/` and checks the meshes
-that come out. Run it after touching a loader:
+`loader_tests` loads the small files in `test_geometry/` and checks the resulting meshes. It also loads damaged copies of them, which must not crash. Run it after touching a loader:
 
 ```bat
 ctest --test-dir build --output-on-failure
 ```
 
-## Running
+The tests don't open a window, so start the viewer as well after touching the rendering.
 
-With no arguments the viewer opens empty and waits for a file, dropped into it or
-chosen with `Ctrl+O` -- unless it is started from the project root, where it loads
-`test_geometry/model.obj`. Any model file can be
-passed as the first argument instead:
+`obj_loader_bench` measures how fast a file loads, whatever its format, and prints a hash that shows whether the resulting mesh changed. See `tools/README.md`.
 
-```bat
-build\model_viewer.exe
-build\model_viewer.exe test_geometry\some-other-model.obj
-build\model_viewer.exe D:\models\thing.fbx
-```
+## Libraries
 
-If the file is missing or can't be parsed a message box says why, and the window
-stays open and waits. Loading another file replaces the current model and re-frames
-it; a file that fails to load leaves the current model untouched. Files load in the
-background, so the current model stays usable meanwhile. The window title shows
-the loaded file, and how many broken faces had to be skipped if there were any.
+| Library | Licence | Used for |
+| --- | --- | --- |
+| [GLFW](https://www.glfw.org) | zlib | window, input, file drops |
+| [glad](https://github.com/Dav1dde/glad) | CC0, Apache-2.0 and MIT | loading the OpenGL functions |
+| [ufbx](https://github.com/ufbx/ufbx) | MIT or Unlicense | FBX |
+| [cgltf](https://github.com/jkuhlmann/cgltf) | MIT | glTF |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | compressed glTF |
+| [fast_float](https://github.com/fastfloat/fast_float) | MIT | parsing numbers |
+| [Go Mono](https://go.dev/blog/go-fonts) | BSD-3-Clause | the on-screen text |
 
-File names can contain any character. That relies on `resources/utf8.manifest`,
-which needs Windows 10 version 1903 or newer.
+They are compiled into the executable. `third_party/README.md` has the exact versions and how to update them.
 
-`test_geometry/` holds the sample models used for testing and benchmarking -- a
-few small files of every format, and a set of generated meshes for the loader benchmark
-that are gitignored -- see `test_geometry/README.md`.
+Some ideas in the OBJ loader come from reading Blender's importer. Blender is GPL, so none of its code is used here.
 
-## Benchmarking
+## How it works
 
-`obj_loader_bench` builds with the project and measures the loaders: it loads a file
-of any format a few times and prints the fastest run, the throughput, the mesh it
-produced, a hash over its vertex and index bytes, and the process peak memory.
+| Files in `src/` | What they do |
+| --- | --- |
+| `main.cpp` | The window, the camera and everything the user does |
+| `ModelLoader` | Picks the loader for a file |
+| `ObjLoader`, `FbxLoader`, `GltfLoader`, `StlLoader` | One per format, all return a `Mesh` |
+| `TextReader.h` | Reading text files quickly, shared by OBJ and ASCII STL |
+| `Mesh.h` | The mesh type and the vector operations the loaders need |
+| `Matrix.h` | The matrix operations the camera needs |
+| `PhongShader`, `Shader` | Drawing the model |
+| `TextOverlay`, `FontData`, `HelpText.h` | The on-screen text |
+| `Dialogs` | Error messages and the open dialog |
+| `WindowIconData` | The window icon, see `resources/README.md` |
 
-```bat
-python tools\make_bench_obj.py                              :: ~340 MB into test_geometry\ (ignored)
-blender --background --python tools\make_bench_blend.py     :: optional, one real export
-build\obj_loader_bench.exe test_geometry\grid_1m_quads.obj 1
-```
+- **Drawing** happens only when something changed. The rest of the time the viewer sleeps.
+- **Loading** runs in a second thread, one file at a time. The main thread uploads the result to the graphics card, as only that one can use OpenGL.
+- **Scale**: every model is centred and scaled into a sphere of radius 1, so the camera works the same for all of them.
+- **Normals**: a vertex without one is shaded flat, and the fragment shader works the normal out from the triangle. STL files and glTF files without normals rely on this. OBJ and FBX files without normals get generated ones.
+- **Dialogs**: Linux has no dialogs of its own, so the viewer starts `zenity` or `kdialog`. Error messages can also use `xmessage`, and are printed to the terminal.
 
-The hash is what makes a loader change verifiable -- the output has to stay
-byte-identical, so it must not move. `tools/README.md` documents the workflow
-and keeps the recorded numbers.
+### Loaders
 
-## Implementation notes
+- **OBJ** is written for speed, and reads the file through a 1 MB buffer without ever holding all of it. Broken files are repaired where possible: faces with indices that don't exist are left out and counted, and triangles that use the same position twice are left out.
+- **FBX and glTF** apply the transformation of every node and merge all meshes into one. A mesh used by several nodes appears once for each.
+- **glTF** takes the default scene only. Skinned models show in their rest pose.
+- **STL**: binary files are recognized by their exact size, because some of them start with `solid` like ASCII ones.
 
-* `src/main.cpp` -- the application: GLFW window, Phong-shaded mesh,
-  Blender-style navigation (the drag mode is latched when the button goes down, like Blender),
-  model centering/scaling and framing. It draws only when something changed and
-  sleeps the rest of the time. A thread loads the file, one at a time; the main one
-  uploads the result, as only that has the OpenGL context.
-* `src/PhongShader.{h,cpp}` -- the shader the model is drawn with: two point
-  lights, an ambient term, a diffuse term per light and a specular one wherever the
-  surface faces the light. Lights and material are constants in the shader.
-* `src/Matrix.h` -- the matrix operations the camera needs.
-* `src/Dialogs.{h,cpp}` -- error messages and choosing a file, as GLFW has no
-  dialogs. Native ones on Windows; Linux has no such thing, so there it starts
-  zenity or kdialog, whichever is installed (or xmessage, for errors only).
-* `src/TextOverlay.{h,cpp}` -- the on-screen text: one quad per character, with a
-  picture of it from `src/FontData.{h,cpp}`, which `tools/make_font.py` generates.
-  `src/HelpText.h` has what `F1` shows, including the notices the licences of the
-  vendored code ask for.
-* `src/Mesh.h` -- the mesh type all loaders return, and the few vector operations
-  they need. It uses no library types.
-* `src/ModelLoader.{h,cpp}` -- picks the loader, by signature for binary FBX and GLB
-  and by extension for the rest.
-* `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
-  arrive through a 1 MB buffer and are scanned with pointers and `memcmp` keyword
-  matching instead of `std::getline`/`std::istringstream`/`std::stoi`, floats are
-  parsed with fast_float and indices with `std::from_chars`, and duplicate corners
-  are merged through a flat open-addressing table instead of a `std::map` -- or,
-  when the file has no UVs or normals at all (a scan, a decimated export), through
-  a direct position-indexed array, which needs no hashing. That is 8-20x faster
-  than the iostream version (13x on a 350 MB model, 17x on a Blender export, 3x on
-  a 1.4 GB scan), peaks lower in memory, and no longer depends on the global
-  locale (a comma-decimal machine used to parse `1.5` as `1`). Numbers and how to
-  reproduce them are in `tools/README.md`.
-
-  Broken files are repaired rather than refused, like Blender's importer: a face
-  whose indices point outside the v/vt/vn lists is dropped, a triangle that uses
-  the same position twice is dropped, and `ObjLoader::LoadStats` reports both so
-  the viewer can print how much of the file it had to skip. UV and normal
-  indices are ignored when the file defines no vt/vn list at all, and a face may
-  leave them out even if others have them. Nothing else
-  is validated -- this is a previewer, and the mesh is not checked for
-  manifoldness, winding or duplicate faces. Polygons are triangulated with a
-  triangle fan, and faces without normals get smooth ones.
-* `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
-  [ufbx](https://github.com/ufbx/ufbx) single-file loader. It
-  walks the scene's *nodes* rather than its meshes, baking each node
-  transform into the vertices, so a mesh instanced by several nodes is emitted
-  once per instance and every mesh can be merged into one `Mesh` for
-  the existing single-mesh renderer. Load options ask for a Y-up right-handed
-  scene (so Z-up files arrive upright) with generated normals where a file has
-  none; polygons are triangulated with ufbx's helper, which also handles quads
-  and concave faces. Materials, skinning and animation are ignored, and FBX UVs
-  are passed through unchanged (their V axis runs top-down, unlike OBJ's).
-* `src/GltfLoader.{h,cpp}` -- glTF 2.0 through the vendored cgltf. Like the FBX
-  loader it bakes the node transforms of the default scene and merges everything
-  into one mesh; skinned models show in their rest pose. Files compressed with
-  meshoptimizer load, ones that require Draco or GPU instancing are refused with a
-  message.
-* `src/StlLoader.{h,cpp}` -- binary and ASCII STL. The file is told apart by its
-  exact size, as binary files may start with `solid` too. STL doesn't say which
-  way is up, Z is assumed; `U` switches it for any model.
-* Flat shading -- a vertex without a normal gets one in the fragment shader, from
-  the screen-space derivatives of the position. STL and glTF files without normals
-  use it, so they need neither duplicated vertices nor stored normals.
-* `resources/` -- the application icon. `icon-source.png` is the artwork;
-  `viewer.ico` (compiled into the executable by `viewer.rc`, which is what
-  Explorer and shortcuts show) and `src/WindowIconData.{h,cpp}` (the same
-  picture as a pixel array, set on the window for the title bar, Alt+Tab and
-  taskbar) are generated from it by `tools/make_icon.ps1`. See
-  `resources/README.md` for how to replace it.
-
-Texture coordinates are loaded and stay available in the mesh for
-future features (mask painting), but no texture is bound -- the shader in
-`src/PhongShader.{h,cpp}` reads only position and normal, so UVs have no
-visual effect yet. Materials and multiple objects are ignored; all objects are
-merged into a single mesh.
-
-## Version control
-
-The project is tracked with Git. `build/` is ignored (see `.gitignore`) because
-it is generated by CMake, and `.gitattributes` keeps line endings consistent --
-files are stored with LF in the repository regardless of the working tree.
-
-The everyday loop:
-
-```bat
-git status                  :: what changed
-git add -A                  :: move the changes to the staging area
-git commit -m "message"     :: save a snapshot
-git log --oneline           :: list the snapshots
-```
-
-`git restore <file>` discards uncommitted edits to a file, and
-`git show <commit>` shows what a snapshot contains.
+Texture coordinates are kept in memory for future features such as mask painting, but nothing uses them yet.

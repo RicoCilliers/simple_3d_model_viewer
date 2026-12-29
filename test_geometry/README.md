@@ -40,9 +40,9 @@ minute or two. The numbers they produce are in `tools/README.md`.
 | `grid_1m_quads.obj` | 167 MB | 1000×1000 quads |
 | `grid_1m_quads.glb` | 48 MB | the same grid as indexed triangles with normals |
 | `grid_1m_quads.stl` | 100 MB | the same grid as binary STL |
-| `grid_2m_quads.obj` | 348 MB | 1414×1414 quads; the top of the range the viewer is used at |
+| `grid_2m_quads.obj` | 348 MB | 1414×1414 quads |
 | `tris_100k.obj` | 7.0 MB | triangles with `v` only; exercises generated normals |
-| `scan_2m_tris.obj` | 234 MB | 2M disconnected triangles, no `vt`/`vn`; the shape of a photogrammetry scan, where the vertex merge has nothing to merge |
+| `scan_2m_tris.obj` | 234 MB | 2M disconnected triangles, no `vt`/`vn`, the shape of a photogrammetry scan |
 | `suzanne_subd4.obj` | 19.3 MB | level-4 subdivision applied and exported by Blender; real topology, UVs and normals |
 
 Regenerate them from the project root:
@@ -61,10 +61,7 @@ blender --background --python tools\make_bench_blend.py
 
 ## Large scans (not tracked)
 
-`large_*.obj` is where a multi-gigabyte scan goes when the loader needs measuring
-against a real one; the pattern is gitignored, so dropping something like
-`large_rock_01_high.obj` (1.39 GB, 12.5M vertices, 25M triangles) into this
-folder is harmless. `tools/README.md` records what it measured.
+`large_*.obj` is gitignored, so a real scan with such a name can be put here for measuring.
 
 ## Regenerating the FBX files
 

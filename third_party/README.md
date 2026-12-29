@@ -83,14 +83,14 @@ loader, which already handles everything the viewer needs.
 
 Correctly rounded string-to-float conversion: Eisel-Lemire with an exact
 fallback, the same algorithm Blender's own OBJ importer uses. Only `parseFloat()`
-in `ObjLoader.cpp` uses it; integers stay on `std::from_chars`, which measured
+in `TextReader.h` uses it; integers stay on `std::from_chars`, which measured
 *faster* than a hand-rolled digit loop.
 
 It is worth a third of the whole load on a big file: MSVC's `std::from_chars`
 needs ~130 ns per float on the decimals an OBJ contains, `fast_float` ~30-40 ns.
 Measured against `std::from_chars` the parsed values are identical for everything
 an OBJ can hold, including `nan`/`inf` and overflow (both reject it), and the
-mesh hashes in `tools/README.md` do not move.
+mesh hashes stay the same.
 
 `CMakeLists.txt` exposes it as the header-only `fast_float` interface target, so
 it costs nothing to deploy.
@@ -101,7 +101,7 @@ it costs nothing to deploy.
    source repository into this directory.
 2. Update the version above.
 3. Rebuild and run `obj_loader_bench` on a couple of files -- the hashes
-   recorded in `tools/README.md` must not move.
+   must be the same as before.
 
 ## cgltf
 

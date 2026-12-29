@@ -143,7 +143,7 @@ $sourceBitmap.Dispose()
 
 $rgba = New-Object byte[] ($WindowIconSize * $WindowIconSize * 4)
 for($y = 0; $y -lt $WindowIconSize; $y++) {
-    # SDL surfaces are stored top-down, which is the PNG's own order as well
+    # Top-down, which is the PNG's own order as well
     $sourceRow = $y * $pixels.Stride
     for($x = 0; $x -lt $WindowIconSize; $x++) {
         $from = $sourceRow + $x * 4
@@ -179,7 +179,7 @@ namespace WindowIconData {
 /** Edge length of the window icon in pixels */
 constexpr int Size = $WindowIconSize;
 
-/** RGBA8 pixels, top-down, as SDL surfaces store them */
+/** RGBA8 pixels, top-down */
 extern const unsigned char Pixels[Size*Size*4];
 
 }  // namespace WindowIconData
