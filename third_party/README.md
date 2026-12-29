@@ -1,11 +1,13 @@
 # Vendored third-party code
 
-Code that is compiled into the executable rather than taken from vcpkg, so a
-deployed copy needs no extra DLLs. Each entry below records the exact pin, the
+Code that is compiled into the executable, so neither building nor running the
+viewer needs anything installed. Each entry below records the exact pin, the
 files taken, the licence and how to update it.
 
 | Library | Version (pin) | Licence | Used for |
 | --- | --- | --- | --- |
+| [GLFW](https://github.com/glfw/glfw) | 3.5.1 | zlib | window, OpenGL context, input |
+| [glad](https://github.com/Dav1dde/glad) | 2.0.0-beta | CC0, Apache-2.0 and MIT | loading the OpenGL functions |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | FBX reading |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | string-to-float conversion |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 + 85cd623 | MIT | glTF parsing |
@@ -17,6 +19,33 @@ recorded above. Blender is GPL-2.0-or-later -- it is a source of ideas for this
 project (the OBJ loader pointer scanning, deferred repair and the fast_float
 choice all came from reading its importer), never a source of code.
 
+## GLFW
+
+* **Version:** 3.5.1 (pinned)
+* **Source:** https://github.com/glfw/glfw
+* **Files:** `CMakeLists.txt`, `LICENSE.md`, `include/`, `src/`, `deps/wayland/`,
+  `deps/glad/gl.h`, and from `CMake/` the three files its build refers to:
+  `GenerateMappings.cmake`, `glfw3.pc.in` and `glfw3Config.cmake.in`
+* **License:** zlib -- see `LICENSE.md`. The Wayland protocol descriptions are MIT,
+  see the top of each.
+
+Built with its own `CMakeLists.txt`, unmodified, so the choice of source files per
+platform stays with GLFW. On Linux it looks up the X11 and Wayland libraries when
+the viewer starts, so one executable works with either.
+
+`deps/glad/gl.h` is the [glad](https://github.com/Dav1dde/glad) header that GLFW
+uses for its own tests, generated for OpenGL 3.3. `glad.c` is ours and only
+compiles it. glad's own part of the generated code is public domain, WTFPL or CC0,
+whichever you prefer; what it is generated from, Khronos' OpenGL registry, is
+Apache-2.0, and the embedded `khrplatform.h` is MIT.
+
+### Updating
+
+1. Copy the files listed above from a release, replacing all of `glfw/`, and
+   update the version here.
+2. Rebuild, and try the viewer on Windows, X11 and Wayland: input, resizing, and
+   dropping a file.
+
 ## ufbx
 
 * **Version:** v0.23.1 (pinned)
@@ -25,7 +54,7 @@ choice all came from reading its importer), never a source of code.
 * **License:** MIT *or* public domain (Unlicense), at your choice -- see `LICENSE`
 
 A single-file FBX reader (binary and ASCII, FBX 3000 and newer). It is compiled
-straight into the viewer, so FBX support needs no vcpkg package and adds no DLL.
+straight into the viewer, so FBX support needs nothing installed.
 
 `CMakeLists.txt` builds it as a small static library with
 `UFBX_REAL_IS_FLOAT` defined `PUBLIC`: ufbx defaults to doubles, while the
@@ -62,7 +91,7 @@ an OBJ can hold, including `nan`/`inf` and overflow (both reject it), and the
 mesh hashes in `tools/README.md` do not move.
 
 `CMakeLists.txt` exposes it as the header-only `fast_float` interface target, so
-it costs no DLL and no vcpkg package.
+it costs nothing to deploy.
 
 ### Updating
 

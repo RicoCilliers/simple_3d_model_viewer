@@ -2,10 +2,6 @@
 #define Simple3dModelViewer_ObjLoader_h
 /*
     Minimal Wavefront OBJ loader used by the viewer.
-
-    Magnum's ObjImporter plugin is not used because it explicitly does not
-    support polygons (quads etc.), which is what Blender exports by default --
-    see http://doc.magnum.graphics/magnum/classMagnum_1_1Trade_1_1ObjImporter.html
 */
 
 #include <cstdint>

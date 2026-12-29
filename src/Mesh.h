@@ -29,12 +29,23 @@ static_assert(sizeof(Vec3) == 3*sizeof(float), "Vec3 has to be tightly packed");
 
 inline Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline Vec3 operator-(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline Vec3 operator*(const Vec3& a, float b) { return {a.x*b, a.y*b, a.z*b}; }
 inline Vec3 operator/(const Vec3& a, float b) { return {a.x/b, a.y/b, a.z/b}; }
 
 inline Vec3 cross(const Vec3& a, const Vec3& b) {
     return {a.y*b.z - a.z*b.y,
             a.z*b.x - a.x*b.z,
             a.x*b.y - a.y*b.x};
+}
+
+/** @brief The smaller of each component */
+inline Vec3 min(const Vec3& a, const Vec3& b) {
+    return {b.x < a.x ? b.x : a.x, b.y < a.y ? b.y : a.y, b.z < a.z ? b.z : a.z};
+}
+
+/** @brief The larger of each component */
+inline Vec3 max(const Vec3& a, const Vec3& b) {
+    return {b.x > a.x ? b.x : a.x, b.y > a.y ? b.y : a.y, b.z > a.z ? b.z : a.z};
 }
 
 inline float length(const Vec3& a) {

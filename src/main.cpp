@@ -14,42 +14,27 @@
         Esc                          quit
 */
 
+#include "Dialogs.h"
+#include "Matrix.h"
 #include "Mesh.h"
 #include "ModelLoader.h"
 #include "PhongShader.h"
 #include "WindowIconData.h"
 
+/* Declares all of OpenGL, so GLFW must not */
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
-
-#include <Corrade/Containers/ArrayView.h>
-#include <Corrade/Utility/Debug.h>
-
-#include <Magnum/GL/Attribute.h>
-#include <Magnum/GL/Buffer.h>
-#include <Magnum/GL/DefaultFramebuffer.h>
-#include <Magnum/GL/Mesh.h>
-#include <Magnum/GL/Renderer.h>
-#include <Magnum/Math/Color.h>
-#include <Magnum/Math/Functions.h>
-#include <Magnum/Math/Matrix3.h>
-#include <Magnum/Math/Matrix4.h>
-#include <Magnum/Math/Range.h>
-#include <Magnum/Math/Vector2.h>
-#include <Magnum/Platform/Sdl2Application.h>
-
-/* Has to come after Magnum/Platform/Sdl2Application.h, which defines
-   SDL_MAIN_HANDLED so SDL doesn't rename our main() to SDL_main() */
-#include <SDL2/SDL.h>
-
-using namespace Magnum;
 
 namespace {
 
@@ -57,103 +42,68 @@ namespace {
 
 /** Degrees of orbit per pixel of middle-button drag. Blender's turntable orbit
     turns roughly once per window width, which is ~0.3°/px at 1280 px. */
-constexpr Float OrbitDegreesPerPixel = 0.3f;
+constexpr float OrbitDegreesPerPixel = 0.3f;
 
 /** Zoom factor per mouse wheel notch, matching Blender's 1.2x per step */
-constexpr Float WheelZoomStep = 1.2f;
+constexpr float WheelZoomStep = 1.2f;
 
 /** Zoom factor per pixel of a Ctrl+middle-button drag */
-constexpr Float DragZoomStep = 1.01f;
+constexpr float DragZoomStep = 1.01f;
 
 /** Closest and farthest the camera may get to the point it orbits */
-constexpr Float MinDistance = 0.1f;
-constexpr Float MaxDistance = 100.0f;
+constexpr float MinDistance = 0.1f;
+constexpr float MaxDistance = 100.0f;
 
 /** How much further back than a perfect fit the camera is placed when framing
     a model, i.e. how much empty space is left around it. 1.1 keeps the tight
     axis of the model at roughly 90% of the view. */
-constexpr Float FrameMargin = 1.1f;
+constexpr float FrameMargin = 1.1f;
+
+/** Tangent of half of the vertical field of view. It is fixed, so making the
+    window wider keeps the model the same size and reveals more to the sides. In
+    a 16:9 window it amounts to 45° horizontally: tan(45°/2)*9/16. */
+constexpr float TanHalfFov = 0.41421356f*9.0f/16.0f;
 
 /** Window title while no model is loaded, and the start of it otherwise */
 constexpr const char* WindowTitle = "Simple 3D Model Viewer";
 
-/** Tangent of half of the fixed vertical field of view used by the projection.
-    Magnum takes a horizontal FOV, so drawEvent() derives it from this; the pan
-    code needs it too to convert pixels into world units. */
-Float tanHalfVerticalFov() {
-    return Math::tan(Deg{22.5f})*720.0f/1280.0f;
-}
-
 /**
- * @brief Sets the icon of the window
- *
- * Covers the title bar, Alt+Tab and the taskbar entry of the running app. The
- * icon Explorer shows for the executable itself is a separate thing: that one
- * is a Windows resource compiled into the binary, see resources/viewer.rc.
- *
- * Magnum 2020.06's Sdl2Application::setWindowIcon() flips the image into a view
- * with a negative stride and passes that to
- * SDL_CreateRGBSurfaceWithFormatFrom(), which SDL 2.30 and newer reject as an
- * invalid pitch -- the icon then silently never reaches the window. Building
- * the surface here from the same pixels with a regular, positive stride does
- * the same job on any SDL version.
- */
-void applyWindowIcon(SDL_Window* window) {
-    /* SDL_PIXELFORMAT_ABGR8888 is RGBA in memory on little-endian machines,
-       i.e. exactly the byte order WindowIconData holds */
-    SDL_Surface* icon = SDL_CreateRGBSurfaceWithFormatFrom(
-        const_cast<unsigned char*>(WindowIconData::Pixels),
-        WindowIconData::Size, WindowIconData::Size, 32, WindowIconData::Size*4,
-        SDL_PIXELFORMAT_ABGR8888);
-    if(!icon) {
-        Warning{} << "cannot create the window icon:" << SDL_GetError();
-        return;
-    }
-
-    /* SDL_SetWindowIcon() copies the pixels, so the surface can go right away */
-    SDL_SetWindowIcon(window, icon);
-    SDL_FreeSurface(icon);
-}
-
-/**
- * @brief Model viewer application
+ * @brief The viewer behind the window
  *
  * Draws a single Phong-shaded mesh. The model is centered at the origin and
  * scaled into a unit sphere when loaded, so one fixed camera setup works for
  * any model regardless of its original units or position.
  */
-class ModelViewer: public Platform::Application {
+class ModelViewer {
     public:
-        explicit ModelViewer(const Arguments& arguments);
-
-    private:
-        /** What a middle-button drag is currently doing. Like Blender, the mode
-            is picked when the button goes down and kept until it's released, so
-            pressing Shift mid-drag doesn't turn an orbit into a pan. */
-        enum class DragMode: UnsignedByte { None, Orbit, Pan, Zoom };
-
-        void drawEvent() override;
-        void viewportEvent(ViewportEvent& event) override;
-        void keyPressEvent(KeyEvent& event) override;
-        void mousePressEvent(MouseEvent& event) override;
-        void mouseReleaseEvent(MouseEvent& event) override;
-        void mouseMoveEvent(MouseMoveEvent& event) override;
-        void mouseScrollEvent(MouseScrollEvent& event) override;
-        /* Magnum 2020.06 has no drop event, so raw SDL events are handled here.
-           This is called only for events that Magnum's own callbacks above
-           didn't consume; it's a private virtual in the base class, which is
-           fine to override (access control doesn't apply to overrides). */
-        void anyEvent(SDL_Event& event) override;
-
-        /** Tell the user about a problem. The viewer has no console, so this is
-            the only place where they would see it. */
-        void showError(const std::string& message);
+        /** Take over a window with a current OpenGL context: handle its input
+            and set up everything needed for drawing. Returns @cpp false @ce if
+            the driver isn't capable of it. */
+        bool create(GLFWwindow* window);
 
         /** Load @p filename, replacing the current model; returns @cpp false @ce
             if the file couldn't be loaded, in which case nothing is changed */
         bool loadModel(const std::string& filename);
 
-        /** Calculate @ref _model and @ref _modelBounds from @ref _fileBounds */
+        /** Draw the model and show the result */
+        void draw();
+
+        /** Whether anything changed since the last @ref draw() */
+        bool needsDraw() const { return _needsDraw; }
+
+    private:
+        /** What a middle-button drag is currently doing. Like Blender, the mode
+            is picked when the button goes down and kept until it's released, so
+            pressing Shift mid-drag doesn't turn an orbit into a pan. */
+        enum class DragMode { None, Orbit, Pan, Zoom };
+
+        void keyPressed(int key);
+        void mouseButton(int button, int action, int modifiers);
+        void mouseMoved(double x, double y);
+        void mouseScrolled(double offset);
+
+        /** Calculate @ref _model and the bounds after it from the bounds in the
+            file */
         void updateTransform();
 
         /** Move the camera so that the current model fills the view, seen from
@@ -161,20 +111,23 @@ class ModelViewer: public Platform::Application {
             it. Does nothing if no model is loaded or the window has no area. */
         void frameModel();
 
-        /* The GL objects are created empty, as they are constructed before the
-           constructor below had a chance to create the GL context */
-        GL::Mesh _mesh{NoCreate};
+        /** Rotation of the camera around the point it looks at */
+        Matrix cameraRotation() const { return rotationX(_elevation)*rotationY(_azimuth); }
+
+        GLFWwindow* _window = nullptr;
+        bool _needsDraw = true;
+
+        PhongShader _shader;
+        GLuint _vertexArray = 0;
+        /** Positions, normals and indices of the model on the GPU */
+        GLuint _buffers[3]{};
 
         /** CPU-side copy of the loaded mesh, so positions, normals and
-            texture coordinates stay accessible (the GL::Mesh above lives only
-            on the GPU) */
-        std::optional<Mesh> _meshData;
-
-        /** Blinn-Phong shader with two light sources, see PhongShader.h */
-        Render::PhongShader _shader{NoCreate};
+            texture coordinates stay accessible */
+        std::optional<Mesh> _mesh;
 
         /** Bounding box of the model with the coordinates it has in the file */
-        Range3D _fileBounds;
+        Vec3 _fileMin, _fileMax;
 
         /** Whether Z points up in the file instead of Y. Not every format says
             so, which is why it can be switched. */
@@ -182,118 +135,80 @@ class ModelViewer: public Platform::Application {
 
         /** Transformation turning the model upright, centering it at origin and
             scaling it into a unit-radius sphere */
-        Matrix4 _model{Math::IdentityInit};
+        Matrix _model;
 
-        /** Bounding box of the model after @ref _model is applied, i.e. in the
-            space the camera lives in. @ref _model centres the model on the
-            origin, so the centre of this box is always 0; framing only needs
-            its extents. */
-        Range3D _modelBounds;
+        /** Half of the size of the model after @ref _model is applied, i.e. in
+            the space the camera lives in. The center is always the origin. */
+        Vec3 _halfSize;
 
-        /** Size of the framebuffer, for the projection aspect ratio. Updated in
-            viewportEvent(); initialized to the requested window size so the
-            very first frame is correct even if no event arrived yet. */
-        Vector2i _viewport{1280, 720};
+        /** Size of the framebuffer in pixels */
+        int _width = 0, _height = 0;
 
         /** Camera: a point on the +Z axis looking at @ref _target, rotated
             around it by azimuth (Y) and elevation (X) in degrees, and pushed
             back from it by the distance. Loading a model resets the angles and
             then frames it, see @ref frameModel(). */
-        Float _azimuth = 35.0f;
-        Float _elevation = 20.0f;
-        Float _distance = 3.0f;
+        float _azimuth = 35.0f;
+        float _elevation = 20.0f;
+        float _distance = 3.0f;
 
         /** Point the camera orbits around and looks at, in the same space as
             the model after @ref _model is applied (the model sits at the
             origin). Shift+drag moves it, so panning then orbiting keeps the new
             point centered. */
-        Vector3 _target{0.0f};
+        Vec3 _target;
 
-        /** Middle-button drag in progress, if any */
+        /** Middle-button drag in progress, if any, and where the mouse was */
         DragMode _dragMode = DragMode::None;
+        double _mouseX = 0.0, _mouseY = 0.0;
 };
 
-ModelViewer::ModelViewer(const Arguments& arguments):
-    Platform::Application{arguments, NoCreate}
-{
-    /* Window properties and GL context properties are passed separately, as they
-       describe two different things. Resizable is what gives the window a
-       maximize button and drag handles -- without it SDL creates a fixed-size
-       window and the maximize button is disabled. */
-    Configuration configuration;
-    configuration.setTitle(WindowTitle).setSize({1280, 720})
-        .setWindowFlags(Configuration::WindowFlag::Resizable);
-    /* 4x MSAA to smooth the silhouette of low-poly meshes; it's only a nicety,
-       so go without it if the driver refuses. If that fails as well there's no
-       usable OpenGL, and without a message the viewer would just never appear. */
-    if(!tryCreate(configuration, GLConfiguration{}.setSampleCount(4)) &&
-       !tryCreate(configuration)) {
-        showError("Cannot create an OpenGL 3.3 window. Updating the graphics driver may help.");
-        std::exit(1);
-    }
+/** The viewer that belongs to a window, for the callbacks below */
+ModelViewer& viewer(GLFWwindow* window) {
+    return *static_cast<ModelViewer*>(glfwGetWindowUserPointer(window));
+}
 
-    _shader = Render::PhongShader{};
-
-    /* Title bar, Alt+Tab and taskbar icon; the icon that Explorer shows for the
-       .exe itself can't be set from code, that one is a Windows resource, see
-       resources/viewer.rc. */
-    applyWindowIcon(window());
+bool ModelViewer::create(GLFWwindow* window) {
+    _window = window;
+    if(!_shader.create()) return false;
 
     /* Without a depth test the triangles would be drawn in file order, with
        the ones further away sometimes covering the closer ones */
-    GL::Renderer::enable(GL::Renderer::Feature::DepthTest);
+    glEnable(GL_DEPTH_TEST);
     /* 50% grey. The window isn't an sRGB-encoded surface, so the value reaches
        the framebuffer as-is and comes out as 128/128/128 -- neutral enough that
        neither the lit nor the shadowed side of a model disappears into it */
-    GL::Renderer::setClearColor(Color4{0.5f, 0.5f, 0.5f, 1.0f});
+    glClearColor(0.5f, 0.5f, 0.5f, 1.0f);
 
-    /* Two lights. Their positions are in the same space as the transformed
-       vertices handed to the shader (view space), where the model sits at the
-       origin -- so this is a key light above/front-right plus a dimmer, cooler
-       fill light from the opposite side. The number of lights has to match the
-       count passed to the shader constructor above.
-
-       The rest is a fixed material. The shader is constructed with an empty flag
-       set (no AmbientTexture/DiffuseTexture/SpecularTexture), so no texture is
-       ever sampled -- a mesh with UVs is still drawn with this flat color. */
-    _shader.setLightPositions({Vector3{4.0f, 5.0f, 7.0f}, Vector3{-6.0f, -2.0f, 4.0f}})
-        .setLightColors({Color4{1.0f, 0.98f, 0.94f, 1.0f}, Color4{0.35f, 0.4f, 0.5f, 1.0f}})
-        .setAmbientColor(Color4{0.14f, 0.14f, 0.16f, 1.0f})
-        .setDiffuseColor(Color4{0.85f, 0.78f, 0.70f, 1.0f})
-        .setSpecularColor(Color4{0.5f, 0.5f, 0.5f, 1.0f})
-        .setShininess(60.0f);
-
-    /* The model file can be passed as the first command-line argument. Magnum
-       parses and removes its own --magnum-* options in the Application
-       constructor and compacts argc/argv, so anything left that doesn't look
-       like an option is the model path. */
-    std::string filename;
-    for(int i = 1; i != arguments.argc; ++i) {
-        const std::string argument = arguments.argv[i];
-        if(!argument.empty() && argument[0] != '-') {
-            filename = argument;
-            break;
-        }
-    }
-
-    /* Without one, show the sample model when started from the project root. It
-       isn't there on anyone else's machine, which is nothing to complain about. */
-    const char* const sample = "test_geometry/model.obj";
-    std::error_code errorCode;
-    if(filename.empty() && std::filesystem::exists(sample, errorCode)) filename = sample;
-
-    /* A missing or broken model is not fatal: the window stays open so a file
-       can be dropped into it */
-    if(filename.empty() || !loadModel(filename))
-        setWindowTitle(std::string{WindowTitle} + " - drop an OBJ, FBX, GLB, glTF or STL file here");
-
-    redraw();
-}
-
-void ModelViewer::showError(const std::string& message) {
-    Error{} << message.c_str();
-    /* There may be no window yet, in which case the box has no parent */
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WindowTitle, message.c_str(), window());
+    glfwSetWindowUserPointer(window, this);
+    glfwGetFramebufferSize(window, &_width, &_height);
+    glfwSetFramebufferSizeCallback(window, [](GLFWwindow* window, int width, int height) {
+        viewer(window)._width = width;
+        viewer(window)._height = height;
+        viewer(window)._needsDraw = true;
+    });
+    /* Windows doesn't return from its event handling while a window is being
+       resized, so drawing has to happen from here */
+    glfwSetWindowRefreshCallback(window, [](GLFWwindow* window) {
+        viewer(window).draw();
+    });
+    glfwSetKeyCallback(window, [](GLFWwindow* window, int key, int, int action, int) {
+        if(action == GLFW_PRESS) viewer(window).keyPressed(key);
+    });
+    glfwSetMouseButtonCallback(window, [](GLFWwindow* window, int button, int action, int modifiers) {
+        viewer(window).mouseButton(button, action, modifiers);
+    });
+    glfwSetCursorPosCallback(window, [](GLFWwindow* window, double x, double y) {
+        viewer(window).mouseMoved(x, y);
+    });
+    glfwSetScrollCallback(window, [](GLFWwindow* window, double, double y) {
+        viewer(window).mouseScrolled(y);
+    });
+    /* There is one model at a time, so of several files only the last counts */
+    glfwSetDropCallback(window, [](GLFWwindow* window, int count, const char** paths) {
+        if(count) viewer(window).loadModel(paths[count - 1]);
+    });
+    return true;
 }
 
 bool ModelViewer::loadModel(const std::string& filename) {
@@ -301,9 +216,9 @@ bool ModelViewer::loadModel(const std::string& filename) {
        bad file can be rejected without touching the currently shown model */
     std::string error;
     std::uint32_t invalidFaces;
-    std::optional<Mesh> meshData = ModelLoader::loadModel(filename, error, invalidFaces);
-    if(!meshData) {
-        showError(error);
+    std::optional<Mesh> mesh = ModelLoader::loadModel(filename, error, invalidFaces);
+    if(!mesh) {
+        showErrorDialog(_window, WindowTitle, error);
         return false;
     }
 
@@ -311,76 +226,72 @@ bool ModelViewer::loadModel(const std::string& filename) {
        regardless of the units it was exported in. The loader refuses files
        without faces, so the mesh is guaranteed non-empty and positions[0] is a
        valid initial value. */
-    const std::vector<Vec3>& meshPositions = meshData->positions;
-    const Containers::ArrayView<const Vector3> positions{
-        reinterpret_cast<const Vector3*>(meshPositions.data()), meshPositions.size()};
-    Vector3 min = positions[0], max = positions[0];
-    for(std::size_t i = 1; i != positions.size(); ++i) {
-        min = Math::min(min, positions[i]);
-        max = Math::max(max, positions[i]);
+    Vec3 min = mesh->positions[0], max = min;
+    for(const Vec3& position: mesh->positions) {
+        min = ::min(min, position);
+        max = ::max(max, position);
     }
     /* A single NaN or infinite coordinate poisons min/max and, through them, the
        whole transform -- the model then disappears without a word. Rebuild the
        box from the finite positions in that case; the check costs nothing on
        files that are fine, which is all of them in practice. */
-    auto isFinite = [](const Vector3& v) {
-        return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z());
+    const auto isFinite = [](const Vec3& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     };
     if(!isFinite(min) || !isFinite(max)) {
         bool found = false;
-        for(std::size_t i = 0; i != positions.size(); ++i) {
-            if(!isFinite(positions[i])) continue;
-            min = found ? Vector3{Math::min(min, positions[i])} : positions[i];
-            max = found ? Vector3{Math::max(max, positions[i])} : positions[i];
+        min = max = Vec3{};
+        for(const Vec3& position: mesh->positions) {
+            if(!isFinite(position)) continue;
+            min = found ? ::min(min, position) : position;
+            max = found ? ::max(max, position) : position;
             found = true;
         }
-        if(!found) min = max = Vector3{0.0f};
     }
 
-    /* Upload to the GPU, binding the attributes to the locations declared in
-       PhongShader.cpp. UVs stay on the CPU as no shader reads them yet. A local
-       instance is used so that a failure here leaves the old model intact. */
-    const auto upload = [](GL::Buffer::TargetHint target, const auto& data) {
-        GL::Buffer buffer{target};
-        /* The view converts the element count to bytes by itself */
-        buffer.setData(Containers::ArrayView<const void>{data.data(), data.size()},
-            GL::BufferUsage::StaticDraw);
-        return buffer;
+    /* Upload to the GPU, in place of the previous model. UVs stay on the CPU as
+       no shader reads them yet. */
+    glDeleteVertexArrays(1, &_vertexArray);
+    glDeleteBuffers(3, _buffers);
+    glGenVertexArrays(1, &_vertexArray);
+    glGenBuffers(3, _buffers);
+    glBindVertexArray(_vertexArray);
+    const auto upload = [](GLenum target, GLuint buffer, const auto& data) {
+        glBindBuffer(target, buffer);
+        glBufferData(target, GLsizeiptr(data.size()*sizeof(data[0])), data.data(), GL_STATIC_DRAW);
     };
-    GL::Mesh mesh;
-    mesh.setCount(Int(meshData->triangleCount()*3))
-        .addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->positions),
-            0, GL::Attribute<0, Vector3>{});
+    upload(GL_ARRAY_BUFFER, _buffers[0], mesh->positions);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
     /* Without a buffer the attribute reads as zero, which the shader takes as
        flat shading, see Mesh::normals */
-    if(!meshData->normals.empty())
-        mesh.addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->normals),
-            0, GL::Attribute<5, Vector3>{});
-    if(!meshData->indices.empty())
-        mesh.setIndexBuffer(upload(GL::Buffer::TargetHint::ElementArray, meshData->indices),
-            0, GL::MeshIndexType::UnsignedInt);
+    if(!mesh->normals.empty()) {
+        upload(GL_ARRAY_BUFFER, _buffers[1], mesh->normals);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+    }
+    if(!mesh->indices.empty())
+        upload(GL_ELEMENT_ARRAY_BUFFER, _buffers[2], mesh->indices);
 
-    Debug{} << "Loaded" << filename.c_str() << "with" << positions.size() << "vertices and"
-            << meshData->triangleCount() << "triangles, UVs:"
-            << (meshData->textureCoordinates.empty() ? "no" : "yes");
+    std::printf("Loaded %s with %zu vertices and %zu triangles, UVs: %s\n",
+        filename.c_str(), mesh->positions.size(), mesh->triangleCount(),
+        mesh->textureCoordinates.empty() ? "no" : "yes");
 
-    /* The title takes UTF-8, which is also what SDL gives us for dropped files */
     std::string title = std::string{WindowTitle} + " - " + filename;
     /* The loader repairs instead of refusing a file, so say what it had to drop
        -- a partial model shouldn't look like a complete one */
     if(invalidFaces)
         title += " (" + std::to_string(invalidFaces) + " broken faces skipped)";
+    glfwSetWindowTitle(_window, title.c_str());
 
-    /* Only replace the previous model once everything succeeded -- that's what
-       makes a failed drag & drop a no-op instead of clearing the view */
-    _mesh = std::move(mesh);
-    _fileBounds = Range3D{min, max};
-    _zUp = meshData->zUp;
+    _fileMin = min;
+    _fileMax = max;
+    _zUp = mesh->zUp;
     updateTransform();
     /* Keep the CPU-side data around so e.g. the UV attribute is still readable
        after this function returns; it also doubles as the "is a model loaded"
-       flag used by drawEvent() */
-    _meshData = std::move(meshData);
+       flag used by draw() */
+    _mesh = std::move(mesh);
 
     /* Start from the default angle, then fit the model instead of using a fixed
        distance: a cube fills its unit sphere differently from a flat slab, and
@@ -388,249 +299,246 @@ bool ModelViewer::loadModel(const std::string& filename) {
     _azimuth = 35.0f;
     _elevation = 20.0f;
     frameModel();
-
-    setWindowTitle(title);
-    redraw();
     return true;
 }
 
 void ModelViewer::updateTransform() {
-    const Vector3 center = _fileBounds.center();
-    const Float radius = _fileBounds.size().length()*0.5f;
+    const Vec3 center = (_fileMin + _fileMax)*0.5f;
+    const Vec3 halfSize = (_fileMax - _fileMin)*0.5f;
+    const float radius = length(halfSize);
 
     /* rotation * scaling * translation, applied from the right: the bounding box
        center first moves to the origin, then half of the box diagonal is scaled
        to 1. A sphere around the box has exactly that radius, so the model fits
        into a unit sphere no matter how it's oriented. The 1/radius guard keeps
        degenerate (zero-size) models from producing an infinite scale. */
-    _model = (_zUp ? Matrix4::rotationX(Deg{-90.0f}) : Matrix4{})*
-        Matrix4::scaling(Vector3{radius > 0.0f && std::isfinite(1.0f/radius) ? 1.0f/radius : 1.0f})*
-        Matrix4::translation(-center);
+    _model = (_zUp ? rotationX(-90.0f) : Matrix{})*
+        scaling(radius > 0.0f && std::isfinite(1.0f/radius) ? 1.0f/radius : 1.0f)*
+        translation(center*-1.0f);
 
-    /* The rotation is by a right angle, so the box stays aligned to the axes and
-       transforming two opposite corners is enough. They may swap sides, though. */
-    const Vector3 a = _model.transformPoint(_fileBounds.min());
-    const Vector3 b = _model.transformPoint(_fileBounds.max());
-    _modelBounds = Range3D{Math::min(a, b), Math::max(a, b)};
+    /* The rotation is by a right angle, so the box stays aligned to the axes.
+       Its sides may swap places, though, hence the absolute value. */
+    const Vec3 half = transformVector(_model, halfSize);
+    _halfSize = {std::abs(half.x), std::abs(half.y), std::abs(half.z)};
 }
 
 void ModelViewer::frameModel() {
     /* Nothing to frame before the first successful load, and no usable aspect
        ratio while the window is minimised */
-    if(!_meshData || _viewport.y() <= 0) return;
+    if(!_mesh || _width <= 0 || _height <= 0) return;
 
-    /* The same rotation drawEvent() builds, without the translation. With the
-       camera on +Z at distance d a corner lands in view space at
+    /* With the camera on +Z at distance d a corner lands in view space at
        rotation*corner + (0, 0, -d), so it is seen at depth d - z and is inside
        the frustum once |x| <= (d - z)*tan(half horizontal FOV), and the same
        for y. Rearranged, that corner requires d >= z + |x|/tan(half horizontal
        FOV); the largest of the eight requirements fits the whole box. */
-    const Matrix3 rotation = (Matrix4::rotationX(Deg{_elevation})*
-        Matrix4::rotationY(Deg{_azimuth})).rotationScaling();
-    const Float tanVertical = tanHalfVerticalFov();
-    const Float tanHorizontal = tanVertical*Vector2{_viewport}.aspectRatio();
-    const Vector3 center = _modelBounds.center();
-    const Vector3 half = _modelBounds.size()*0.5f;
-
-    Float distance = 0.0f;
-    for(UnsignedInt i = 0; i != 8; ++i) {
-        /* One of the box corners, relative to the centre, in camera space --
-           which is all the requirement above needs, so the centre is not added
-           back */
-        const Vector3 corner = rotation*Vector3{
-            (i & 1 ? half.x() : -half.x()),
-            (i & 2 ? half.y() : -half.y()),
-            (i & 4 ? half.z() : -half.z())};
-        distance = Math::max(distance, corner.z() + Math::abs(corner.x())/tanHorizontal);
-        distance = Math::max(distance, corner.z() + Math::abs(corner.y())/tanVertical);
+    const Matrix rotation = cameraRotation();
+    const float tanHorizontal = TanHalfFov*float(_width)/float(_height);
+    float distance = 0.0f;
+    for(int i = 0; i != 8; ++i) {
+        const Vec3 corner = transformVector(rotation, {
+            i & 1 ? _halfSize.x : -_halfSize.x,
+            i & 2 ? _halfSize.y : -_halfSize.y,
+            i & 4 ? _halfSize.z : -_halfSize.z});
+        distance = std::max({distance,
+            corner.z + std::abs(corner.x)/tanHorizontal,
+            corner.z + std::abs(corner.y)/TanHalfFov});
     }
 
     /* A box with no size at all (a model of a single point) needs no distance;
        keep the fixed one rather than clamping to the nearest limit */
-    _distance = Math::clamp(distance > 0.0f ? distance*FrameMargin : 3.0f,
+    _distance = std::clamp(distance > 0.0f ? distance*FrameMargin : 3.0f,
         MinDistance, MaxDistance);
-    _target = center;
-    redraw();
+    _target = Vec3{};
+    _needsDraw = true;
 }
 
-void ModelViewer::anyEvent(SDL_Event& event) {
-    if(event.type != SDL_DROPFILE) return;
+void ModelViewer::draw() {
+    _needsDraw = false;
+    /* A minimized window */
+    if(_width <= 0 || _height <= 0) return;
 
-    /* SDL allocates the path string and expects the receiver to free it. Each
-       dropped file arrives as its own event, so multi-file drops load the last
-       one. */
-    Debug{} << "Dropped file:" << event.drop.file;
-    loadModel(event.drop.file);
-    SDL_free(event.drop.file);
-}
+    glViewport(0, 0, _width, _height);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-void ModelViewer::drawEvent() {
-    GL::defaultFramebuffer.clear(GL::FramebufferClear::Color | GL::FramebufferClear::Depth);
-
-    /* No model loaded yet: keep clearing so the window doesn't show stale
-       contents while it idles. A failed load of a new file keeps the previous
-       model, so this is only true before the first successful load. A zero-height
-       framebuffer (minimized window) is skipped as well, otherwise the aspect
-       ratio below would divide by zero. */
-    if(_meshData && _viewport.y() > 0) {
-        const Float aspectRatio = Vector2{_viewport}.aspectRatio();
-
-        /* Magnum's perspectiveProjection() expects the *horizontal* field of
-           view. A viewer wants a fixed *vertical* one instead: maximizing or
-           widening the window then keeps the model the same size and reveals
-           more to the sides, instead of cropping it top and bottom.
-           tan(h/2) = tan(v/2) * aspect, with the vertical FOV chosen so that
-           the default 16:9 window is framed exactly like the original fixed
-           45°-horizontal view. The near/far planes only have to cover the camera
-           distance range plus the unit-sized model, not arbitrary scene
-           extents. */
-        const Float tanHalfFov = tanHalfVerticalFov();
-        const Matrix4 projection = Matrix4::perspectiveProjection(
-            Rad{2.0f*Math::atan(tanHalfFov*aspectRatio)},
-            aspectRatio, 0.05f, 100.0f);
+    if(_mesh) {
         /* Camera sitting on +Z, looking at the orbit target: shift the world by
            the pan offset first, rotate it (azimuth around Y, then elevation
            around X), then push it away from the camera. Increasing the azimuth
            spins the model to the right, which is what a rightward MMB drag
            should do. */
-        const Matrix4 view = Matrix4::translation(Vector3::zAxis(-_distance))*
-            Matrix4::rotationX(Deg{_elevation})*Matrix4::rotationY(Deg{_azimuth})*
-            Matrix4::translation(-_target);
-        /* view * model is also the space the light positions were set in */
-        const Matrix4 transformation = view*_model;
+        const Matrix view = translation({0.0f, 0.0f, -_distance})*
+            cameraRotation()*translation(_target*-1.0f);
+        /* The near/far planes only have to cover the camera distance range plus
+           the unit-sized model, not arbitrary scene extents */
+        _shader.use(view*_model,
+            perspective(TanHalfFov, float(_width)/float(_height), 0.05f, 100.0f));
 
-        _shader.setProjectionMatrix(projection)
-            .setTransformationMatrix(transformation)
-            /* The model is scaled uniformly, so the rotation/scaling part can be
-               used as a normal matrix directly */
-            .setNormalMatrix(transformation.rotationScaling())
-            .draw(_mesh);
+        const GLsizei count = GLsizei(_mesh->triangleCount()*3);
+        if(_mesh->indices.empty())
+            glDrawArrays(GL_TRIANGLES, 0, count);
+        else
+            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr);
     }
 
-    /* Rendering goes to the back buffer, Magnum doesn't present it implicitly */
-    swapBuffers();
+    glfwSwapBuffers(_window);
 }
 
-void ModelViewer::viewportEvent(ViewportEvent& event) {
-    /* Framebuffer size, not window size -- on HiDPI displays the framebuffer is
-       in pixels and therefore larger than the window (which is in window units) */
-    GL::defaultFramebuffer.setViewport({{}, event.framebufferSize()});
-
-    _viewport = event.framebufferSize();
-    redraw();
-}
-
-void ModelViewer::keyPressEvent(KeyEvent& event) {
+void ModelViewer::keyPressed(int key) {
     /* Blender's Frame Selected and Frame All; there is no selection here, so
-       both fit the whole model. Numpad period reaches us as SDLK_KP_PERIOD,
-       which Magnum's Key enum has no name for -- its NumDecimal is the decimal
-       separator key that only some layouts have -- hence the cast. With Num
-       Lock off the same key arrives as SDLK_DELETE, which is left alone, as
-       Blender does too. */
-    if(event.key() == KeyEvent::Key::Home ||
-       event.key() == KeyEvent::Key::NumDecimal ||
-       event.key() == static_cast<KeyEvent::Key>(SDLK_KP_PERIOD)) {
+       both fit the whole model */
+    if(key == GLFW_KEY_HOME || key == GLFW_KEY_KP_DECIMAL) {
         frameModel();
-    } else if(event.key() == KeyEvent::Key::U && _meshData) {
+    } else if(key == GLFW_KEY_U && _mesh) {
         _zUp = !_zUp;
         updateTransform();
         frameModel();
-    } else if(event.key() == KeyEvent::Key::Esc) {
-        exit(0);
-    } else {
-        /* Not our key -- leave the event unaccepted for anything else that
-           might be listening */
-        return;
+    } else if(key == GLFW_KEY_ESCAPE) {
+        glfwSetWindowShouldClose(_window, GLFW_TRUE);
     }
-
-    event.setAccepted();
 }
 
-void ModelViewer::mousePressEvent(MouseEvent& event) {
+void ModelViewer::mouseButton(int button, int action, int modifiers) {
     /* Only the middle button navigates, and only it starts a drag. The modifier
        pressed at this moment decides what the drag will do for its whole
        duration. */
-    if(event.button() != MouseEvent::Button::Middle) return;
+    if(button != GLFW_MOUSE_BUTTON_MIDDLE) return;
 
-    const InputEvent::Modifiers modifiers = event.modifiers();
-    if(modifiers & InputEvent::Modifier::Shift)
+    if(action == GLFW_RELEASE)
+        _dragMode = DragMode::None;
+    else if(modifiers & GLFW_MOD_SHIFT)
         _dragMode = DragMode::Pan;
-    else if(modifiers & InputEvent::Modifier::Ctrl)
+    else if(modifiers & GLFW_MOD_CONTROL)
         _dragMode = DragMode::Zoom;
     else
         _dragMode = DragMode::Orbit;
-
-    event.setAccepted();
 }
 
-void ModelViewer::mouseReleaseEvent(MouseEvent& event) {
-    if(event.button() != MouseEvent::Button::Middle) return;
+void ModelViewer::mouseMoved(double x, double y) {
+    float deltaX = float(x - _mouseX), deltaY = float(y - _mouseY);
+    _mouseX = x;
+    _mouseY = y;
+    int windowWidth, windowHeight;
+    glfwGetWindowSize(_window, &windowWidth, &windowHeight);
+    if(_dragMode == DragMode::None || windowHeight <= 0) return;
 
-    _dragMode = DragMode::None;
-    event.setAccepted();
-}
-
-void ModelViewer::mouseMoveEvent(MouseMoveEvent& event) {
-    if(_dragMode == DragMode::None) return;
-
-    /* Defensive: if the button was released outside the window, the release
-       event never reached us -- stop dragging instead of navigating forever */
-    if(!(event.buttons() & MouseMoveEvent::Button::Middle)) {
-        _dragMode = DragMode::None;
-        return;
-    }
-
-    const Vector2 delta = Vector2{event.relativePosition()};
-    switch(_dragMode) {
-        case DragMode::Orbit:
+    if(_dragMode == DragMode::Pan) {
+        /* Move the orbit target so the model follows the cursor 1:1. The
+           distance is converted to world units at the target's depth, then
+           rotated from camera space to world space. The inverse of a rotation
+           is its transpose, so the camera axes in world space are the rows. */
+        const Matrix rotation = cameraRotation();
+        const float unitsPerPixel = 2.0f*_distance*TanHalfFov/float(windowHeight);
+        const Vec3 right{rotation.m[0][0], rotation.m[1][0], rotation.m[2][0]};
+        const Vec3 up{rotation.m[0][1], rotation.m[1][1], rotation.m[2][1]};
+        _target = _target + (right*-deltaX + up*deltaY)*unitsPerPixel;
+    } else {
+        /* These go by how far the hand moves, so undo the display scaling where
+           the mouse position isn't free of it already */
+        float scale;
+        glfwGetWindowContentScale(_window, &scale, nullptr);
+        scale *= float(windowHeight)/float(_height > 0 ? _height : windowHeight);
+        deltaX /= scale;
+        deltaY /= scale;
+        if(_dragMode == DragMode::Orbit) {
             /* Elevation is clamped just short of the poles so dragging past the
                top/bottom stops there instead of continuing into an upside-down
                view */
-            _azimuth += delta.x()*OrbitDegreesPerPixel;
-            _elevation = Math::clamp(_elevation + delta.y()*OrbitDegreesPerPixel, -89.0f, 89.0f);
-            break;
-
-        case DragMode::Pan: {
-            /* Move the orbit target so the model follows the cursor 1:1. Pixels
-               are converted to world units at the target's depth, then rotated
-               from camera space to world space with the inverse (transpose) of
-               the camera rotation. */
-            const Matrix3 rotation = (Matrix4::rotationX(Deg{_elevation})*
-                Matrix4::rotationY(Deg{_azimuth})).rotationScaling();
-            const Float worldUnitsPerPixel = 2.0f*_distance*tanHalfVerticalFov()/_viewport.y();
-            const Vector3 right = rotation.transposed()*Vector3::xAxis();
-            const Vector3 up = rotation.transposed()*Vector3::yAxis();
-            _target += (right*(-delta.x()) + up*delta.y())*worldUnitsPerPixel;
-        } break;
-
-        case DragMode::Zoom:
+            _azimuth += deltaX*OrbitDegreesPerPixel;
+            _elevation = std::clamp(_elevation + deltaY*OrbitDegreesPerPixel, -89.0f, 89.0f);
+        } else {
             /* Dragging up (negative y) zooms in */
-            _distance = Math::clamp(_distance*std::pow(DragZoomStep, delta.y()),
+            _distance = std::clamp(_distance*std::pow(DragZoomStep, deltaY),
                 MinDistance, MaxDistance);
-            break;
-
-        case DragMode::None:
-            break; /* handled above */
+        }
     }
-
-    redraw();
-    event.setAccepted();
+    _needsDraw = true;
 }
 
-void ModelViewer::mouseScrollEvent(MouseScrollEvent& event) {
-    if(!event.offset().y()) return;
-
+void ModelViewer::mouseScrolled(double offset) {
     /* One notch is a 1.2x step, like Blender; scrolling up (positive y) zooms
        in. Exponential so fractional or multi-notch deltas behave sensibly. */
-    _distance = Math::clamp(_distance*std::pow(WheelZoomStep, -event.offset().y()),
+    _distance = std::clamp(_distance*std::pow(WheelZoomStep, -float(offset)),
         MinDistance, MaxDistance);
+    _needsDraw = true;
+}
 
-    redraw();
-    event.setAccepted();
+GLFWwindow* createWindow() {
+    if(!glfwInit()) return nullptr;
+
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+    /* 4x MSAA to smooth the silhouette of low-poly meshes. It's only a nicety,
+       GLFW goes without it if the driver doesn't have it. */
+    glfwWindowHint(GLFW_SAMPLES, 4);
+    /* The size below is for a display without scaling */
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+    /* What a Linux desktop knows the application by */
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "simple_3d_model_viewer");
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "simple_3d_model_viewer");
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "simple_3d_model_viewer");
+
+    GLFWwindow* window = glfwCreateWindow(1280, 720, WindowTitle, nullptr, nullptr);
+    if(!window) return nullptr;
+    glfwMakeContextCurrent(window);
+    if(!gladLoadGL(glfwGetProcAddress)) return nullptr;
+    /* Don't draw faster than the display can show */
+    glfwSwapInterval(1);
+
+    /* Title bar, Alt+Tab and taskbar entry of the running app. The icon that
+       Explorer shows for the .exe itself is a Windows resource instead, see
+       resources/viewer.rc, and Wayland has no icons for windows at all. */
+    if(glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) {
+        /* GLFW copies the pixels, it just doesn't promise to in the type */
+        const GLFWimage icon{WindowIconData::Size, WindowIconData::Size,
+            const_cast<unsigned char*>(WindowIconData::Pixels)};
+        glfwSetWindowIcon(window, 1, &icon);
+    }
+    return window;
 }
 
 }  // namespace
 
-/* Generates main(): constructs the application with the process arguments and
-   runs the event loop */
-MAGNUM_SDL2APPLICATION_MAIN(ModelViewer)
+int main(int argc, char** argv) {
+    glfwSetErrorCallback([](int, const char* message) {
+        std::fprintf(stderr, "GLFW: %s\n", message);
+    });
+
+    /* Without a message the viewer would just never appear */
+    GLFWwindow* const window = createWindow();
+    ModelViewer viewer;
+    if(!window || !viewer.create(window)) {
+        showErrorDialog(window, WindowTitle,
+            "Cannot create an OpenGL 3.3 window. Updating the graphics driver may help.");
+        glfwTerminate();
+        return 1;
+    }
+
+    /* Something to look at while a large file loads or an error is shown */
+    viewer.draw();
+
+    /* The model file can be passed as the first command-line argument. Without
+       one, show the sample model when started from the project root. It isn't
+       there on anyone else's machine, which is nothing to complain about. */
+    std::string filename = argc > 1 ? argv[1] : "";
+    const char* const sample = "test_geometry/model.obj";
+    std::error_code errorCode;
+    if(filename.empty() && std::filesystem::exists(sample, errorCode)) filename = sample;
+
+    /* A missing or broken model is not fatal: the window stays open so a file
+       can be dropped into it */
+    if(filename.empty() || !viewer.loadModel(filename))
+        glfwSetWindowTitle(window, (std::string{WindowTitle} +
+            " - drop an OBJ, FBX, GLB, glTF or STL file here").c_str());
+
+    while(!glfwWindowShouldClose(window)) {
+        if(viewer.needsDraw()) viewer.draw();
+        /* Sleeps until there is any input, so an idle viewer uses no CPU time */
+        glfwWaitEvents();
+    }
+
+    glfwTerminate();
+    return 0;
+}

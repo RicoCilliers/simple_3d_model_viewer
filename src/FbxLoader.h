@@ -3,12 +3,6 @@
 /*
     Minimal FBX loader used by the viewer, built on the vendored ufbx library
     (third_party/ufbx, MIT or public domain).
-
-    Magnum has no native FBX reader; its FBX support lives in the separate
-    AssimpImporter plugin, which needs another vcpkg port plus plugin DLLs next
-    to the executable. ufbx is a single C file that compiles into the viewer, so
-    FBX costs no extra DLLs at all -- only FBX import is needed here, which is
-    exactly what ufbx does.
 */
 
 #include <optional>

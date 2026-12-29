@@ -1,34 +1,31 @@
 cmake_minimum_required(VERSION 3.21)
 
-# Static libraries and a static C++ runtime, so the viewer is a single executable
-# that runs without installing anything. The two settings have to match, and the
-# vcpkg toolchain reads the triplet in project(), so it has to be set before.
-if(CMAKE_HOST_WIN32)
-    set(VCPKG_TARGET_TRIPLET x64-windows-static CACHE STRING "vcpkg triplet to link against")
-endif()
+# A static C++ runtime, so the viewer is a single executable that runs without
+# installing anything. The equivalent for GCC and Clang is further below.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 project(simple_3d_model_viewer
-    DESCRIPTION "Minimal 3D model viewer built with Corrade + Magnum"
+    DESCRIPTION "Minimal 3D model viewer"
     LANGUAGES C CXX)
 
-# Magnum 2020.06 needs at least C++11, C++17 is used here as well.
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Corrade and Magnum are expected to come from vcpkg (C:/dev/vcpkg), so configure
-# with e.g.
-#
-#   vcpkg install magnum[core,gl,sdl2application] --triplet x64-windows-static
-#   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-#       -DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake
-#
-find_package(Corrade REQUIRED Utility)
-find_package(Magnum REQUIRED GL Sdl2Application)
+# Window, OpenGL context and input. All it needs from the system on Linux are the
+# X11 and Wayland headers, see README.md; the libraries are looked up when the
+# viewer starts.
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/glfw)
+# Declarations and loading of the OpenGL functions, comes with GLFW
+add_library(glad STATIC third_party/glad.c)
+target_include_directories(glad PUBLIC third_party/glfw/deps)
 
 # ufbx is vendored as a single C file (third_party/ufbx, MIT or public domain),
-# so FBX support costs neither a vcpkg package nor an extra DLL
+# so FBX support costs nothing to install and no extra DLL
 add_library(ufbx STATIC third_party/ufbx/ufbx.c)
 target_include_directories(ufbx PUBLIC third_party/ufbx)
 # ufbx defaults to double precision; float halves the loaded scene and is what
@@ -47,7 +44,7 @@ add_library(meshoptimizer STATIC
 target_include_directories(meshoptimizer PUBLIC third_party/meshoptimizer)
 
 # Third-party code -- build it warning-free rather than policing someone else's
-foreach(library ufbx cgltf meshoptimizer)
+foreach(library glfw glad ufbx cgltf meshoptimizer)
     if(MSVC)
         target_compile_options(${library} PRIVATE /w)
     else()
@@ -62,7 +59,7 @@ add_library(fast_float INTERFACE)
 target_include_directories(fast_float INTERFACE third_party/fast_float)
 
 # Everything that turns a file into a Mesh; shared by the viewer, the benchmark
-# and the tests, and independent of Magnum
+# and the tests, and independent of the window and OpenGL
 add_library(loaders STATIC
     src/FbxLoader.cpp
     src/GltfLoader.cpp
@@ -74,6 +71,7 @@ target_link_libraries(loaders PRIVATE cgltf fast_float meshoptimizer ufbx)
 
 # The viewer is a windowed application, otherwise a console opens next to it
 add_executable(model_viewer WIN32
+    src/Dialogs.cpp
     src/main.cpp
     src/PhongShader.cpp
     src/WindowIconData.cpp)
@@ -93,7 +91,7 @@ if(WIN32)
     set_source_files_properties(resources/viewer.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/viewer.ico")
 endif()
-# A windowed application starts in WinMain() by default, Magnum defines main()
+# A windowed application starts in WinMain() by default, this one has main()
 if(MSVC)
     target_link_options(model_viewer PRIVATE /ENTRY:mainCRTStartup)
 endif()
@@ -104,11 +102,12 @@ if(WIN32)
     target_sources(model_viewer PRIVATE resources/utf8.manifest)
 endif()
 
-target_link_libraries(model_viewer PRIVATE
-    Corrade::Utility
-    Magnum::GL
-    Magnum::Sdl2Application
-    loaders)
+target_link_libraries(model_viewer PRIVATE glad glfw loaders)
+# Runs on Linux distributions with an older C++ library than the one it was built
+# with. The C library stays shared, so build on the oldest one to be supported.
+if(UNIX AND NOT APPLE)
+    target_link_options(model_viewer PRIVATE -static-libstdc++ -static-libgcc)
+endif()
 
 # Benchmark for the loaders, see tools/README.md. It loads a file a few times,
 # reports timings and peak memory, and prints a hash over the resulting mesh so a

@@ -1,9 +1,9 @@
 # Simple 3D model viewer
 
-A minimal C++ OpenGL viewer that displays a single model file in a window. It
-reads OBJ, FBX, glTF (`.glb` and `.gltf`) and STL. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum.graphics)
-(installed via [vcpkg](https://vcpkg.io)), SDL2, and a few
-vendored single-purpose libraries for the file formats.
+A minimal C++ OpenGL viewer for Windows and Linux that displays a single model
+file in a window. It reads OBJ, FBX, glTF (`.glb` and `.gltf`) and STL. The few
+libraries it uses are part of this repository, so there is nothing else to
+install.
 
 ![the viewer showing test_geometry/model.obj](docs/screenshot.png)
 
@@ -26,21 +26,19 @@ Navigation follows Blender's default keymap:
 
 | Dependency | Version | Licence | How | What it does here |
 | --- | --- | --- | --- | --- |
-| [Corrade](https://corrade.graphics) | 2020.06 | MIT | vcpkg | `Containers` (array views) and `Utility::Debug`, plus the vocabulary types the Magnum API is built on |
-| [Magnum](https://magnum.graphics) | 2020.06 | MIT | vcpkg | `GL` (mesh, buffer and shader program wrappers), `Platform::Sdl2Application` (window, GL context, input) |
-| [SDL2](https://www.libsdl.org) | 2.32.10 | zlib | vcpkg | window, OpenGL context, input, file drops |
+| [GLFW](https://www.glfw.org) | 3.5.1 | zlib | vendored | window, OpenGL context, input, file drops |
+| [glad](https://github.com/Dav1dde/glad) | 2.0.0-beta | CC0, Apache-2.0 and MIT | vendored | loading the OpenGL functions, comes with GLFW |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15+ | MIT | vendored | glTF parsing |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | vendored | decompressing glTF buffers |
-| OpenGL | system `opengl32` | -- | system | rendering |
+| OpenGL | 3.3 | -- | graphics driver | rendering |
 
-The three vcpkg packages (pin `C:/dev/vcpkg`, `x64-windows-static` triplet) are the
-only thing that has to exist on the machine to configure the project. Everything
-is linked statically, the C++ runtime included, so `model_viewer.exe` is the whole
-application: it runs on its own, with no DLLs and nothing to install;
-`third_party/README.md` pins each of them, records the licence and describes how
-to update it.
+Everything vendored is linked statically, the C++ runtime included, so the
+executable is the whole application: it runs on its own, with nothing to install.
+On Linux it only needs the C library, and at least the version of the machine it
+was built on. `third_party/README.md` pins each library, records the licence and
+describes how to update it.
 
 Everything in this list is permissively licensed, which is deliberate: code can be
 read and adapted as long as the notice is kept. The notable exception is Blender,
@@ -53,24 +51,32 @@ not download anything.
 
 ## Building
 
-MSVC (Visual Studio 2022/2026) and CMake 3.21+ are required.
+CMake 3.21+ is required, and on Windows MSVC (Visual Studio 2022/2026):
 
 ```bat
 :: from a shell with the MSVC environment, e.g. after
 ::   "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 
-:: once, to get the static libraries
-C:\dev\vcpkg\vcpkg install "magnum[core,gl,sdl2application]" --triplet x64-windows-static
-
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-      -DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
 Without Ninja, drop `-G Ninja` and let CMake pick the Visual Studio generator.
 
-A `build/` directory configured for the `x64-windows` triplet keeps using it;
-add `--fresh` to the first command to switch it over.
+A `build/` directory from when the libraries still came from vcpkg needs `--fresh`
+added to the first command once.
+
+On Linux GCC or Clang and the headers of the window system are needed, on Debian
+and Ubuntu:
+
+```sh
+sudo apt install build-essential cmake pkg-config xorg-dev libwayland-dev libxkbcommon-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+That makes an executable for both X11 and Wayland. `-DGLFW_BUILD_WAYLAND=OFF` or
+`-DGLFW_BUILD_X11=OFF` leaves one of them, and its headers, out.
 
 ## Testing
 
@@ -125,22 +131,20 @@ and keeps the recorded numbers.
 
 ## Implementation notes
 
-* `src/main.cpp` -- the application: SDL2 window, Phong-shaded mesh,
+* `src/main.cpp` -- the application: GLFW window, Phong-shaded mesh,
   Blender-style navigation (middle button orbit, shift+middle pan, ctrl+middle
   zoom; the drag mode is latched when the button goes down, like Blender),
-  model centering/scaling and framing. File drops are handled by overriding
-  `Sdl2Application::anyEvent()` and reacting to `SDL_DROPFILE` (Magnum 2020.06
-  has no dedicated drop event).
-* `src/PhongShader.{h,cpp}` -- the Blinn-Phong shader the model is drawn with:
-  two point lights, an ambient term, a diffuse term per light and a specular
-  one wherever the surface faces the light. It is written here instead of using
-  `Magnum::Shaders::Phong`, which is the only thing that made `MagnumShaders.dll`
-  part of the deployment; it exposes the same setters and reproduces that
-  shader's maths, so the frame it renders is pixel-identical (checked by
-  diffing screenshots of both builds). Vertex attributes are expected at
-  location 0 (position) and 5 (normal).
-* `src/Mesh.h` -- the mesh type both loaders return, and the few vector operations
-  they need. It uses no library types, so the loaders don't depend on Magnum.
+  model centering/scaling and framing. It draws only when something changed and
+  sleeps the rest of the time.
+* `src/PhongShader.{h,cpp}` -- the shader the model is drawn with: two point
+  lights, an ambient term, a diffuse term per light and a specular one wherever the
+  surface faces the light. Lights and material are constants in the shader.
+* `src/Matrix.h` -- the matrix operations the camera needs.
+* `src/Dialogs.{h,cpp}` -- error messages, as GLFW has no dialogs. A message box on
+  Windows; Linux has no such thing, so there it starts zenity, kdialog or xmessage,
+  whichever is installed, and prints to the terminal too.
+* `src/Mesh.h` -- the mesh type all loaders return, and the few vector operations
+  they need. It uses no library types.
 * `src/ModelLoader.{h,cpp}` -- picks the loader, by signature for binary FBX and GLB
   and by extension for the rest.
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
@@ -162,12 +166,11 @@ and keeps the recorded numbers.
   indices are ignored when the file defines no vt/vn list at all, and a face may
   leave them out even if others have them. Nothing else
   is validated -- this is a previewer, and the mesh is not checked for
-  manifoldness, winding or duplicate faces.
+  manifoldness, winding or duplicate faces. Polygons are triangulated with a
+  triangle fan, and faces without normals get smooth ones.
 * `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
-  [ufbx](https://github.com/ufbx/ufbx) single-file loader. Magnum 2020.06 has no
-  native FBX reader (its plugin lives in a separate vcpkg port and needs DLLs
-  deployed), so ufbx is compiled straight into the executable instead. The
-  loader walks the scene's *nodes* rather than its meshes, baking each node
+  [ufbx](https://github.com/ufbx/ufbx) single-file loader. It
+  walks the scene's *nodes* rather than its meshes, baking each node
   transform into the vertices, so a mesh instanced by several nodes is emitted
   once per instance and every mesh can be merged into one `Mesh` for
   the existing single-mesh renderer. Load options ask for a Y-up right-handed
@@ -192,15 +195,6 @@ and keeps the recorded numbers.
   picture as a pixel array, set on the window for the title bar, Alt+Tab and
   taskbar) are generated from it by `tools/make_icon.ps1`. See
   `resources/README.md` for how to replace it.
-
-Magnum's `ObjImporter` plugin is *not* used, because it explicitly does not
-support polygons (quads etc.) -- see its
-[documentation](http://doc.magnum.graphics/magnum/classMagnum_1_1Trade_1_1ObjImporter.html):
-"Polygons (quads etc.) and material properties are currently not supported."
-Blender exports quads by default (the bundled `test_geometry/model.obj` is made of
-quads), so
-the plugin returns no mesh for it. The built-in loader triangulates polygons
-with a triangle fan and generates smooth normals for faces that have none.
 
 Texture coordinates are loaded and stay available in the mesh for
 future features (mask painting), but no texture is bound -- the shader in
