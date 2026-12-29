@@ -6,6 +6,7 @@ needed to build or run the viewer.
 | File | What it does |
 | --- | --- |
 | `make_icon.ps1` | Turns `resources/icon-source.png` into `resources/viewer.ico` and `src/WindowIconData.{h,cpp}` -- see `resources/README.md` |
+| `make_font.py` | Turns the characters of a font into `src/FontData.cpp` -- see `third_party/README.md` |
 | `make_bench_obj.py` | Generates synthetic OBJ, GLB and STL files for the loader benchmark (~340 MB) |
 | `make_bench_blend.py` | Exports a realistic 126k-quad OBJ out of Blender (needs Blender) |
 | `bench_obj.cpp` | The benchmark itself, built as the `obj_loader_bench` target |

@@ -1,8 +1,7 @@
 #include "PhongShader.h"
 
-#include <cstdio>
-
 #include "Matrix.h"
+#include "Shader.h"
 
 namespace {
 
@@ -77,41 +76,15 @@ void main() {
 }
 )";
 
-GLuint compile(GLenum type, const char* source) {
-    const GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-    return shader;
-}
-
 }  // namespace
 
 bool PhongShader::create() {
-    const GLuint vertex = compile(GL_VERTEX_SHADER, VertexShaderSource);
-    const GLuint fragment = compile(GL_FRAGMENT_SHADER, FragmentShaderSource);
-    _program = glCreateProgram();
-    glAttachShader(_program, vertex);
-    glAttachShader(_program, fragment);
-    glLinkProgram(_program);
-
-    /* Linking fails if compiling did, so this covers both */
-    GLint linked = GL_FALSE;
-    glGetProgramiv(_program, GL_LINK_STATUS, &linked);
-    if(!linked) {
-        char log[1024] = "";
-        glGetShaderInfoLog(vertex, sizeof(log), nullptr, log);
-        std::fprintf(stderr, "%s", log);
-        glGetShaderInfoLog(fragment, sizeof(log), nullptr, log);
-        std::fprintf(stderr, "%s", log);
-        glGetProgramInfoLog(_program, sizeof(log), nullptr, log);
-        std::fprintf(stderr, "%s\n", log);
-    }
-    glDeleteShader(vertex);
-    glDeleteShader(fragment);
+    _program = createProgram(VertexShaderSource, FragmentShaderSource);
+    if(!_program) return false;
 
     _transformationLocation = glGetUniformLocation(_program, "transformationMatrix");
     _projectionLocation = glGetUniformLocation(_program, "projectionMatrix");
-    return linked;
+    return true;
 }
 
 void PhongShader::use(const Matrix& transformation, const Matrix& projection) const {

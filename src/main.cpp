@@ -1,24 +1,29 @@
 /*
     Simple 3D model viewer -- displays a single model file in a window.
 
-    Navigation follows Blender's default keymap:
+    Navigation follows Blender's default keymap, where the left button does the
+    same as the middle one:
         middle mouse button drag     orbit
         shift + middle mouse button  pan
         ctrl + middle mouse button   zoom
         mouse wheel                  zoom
 
     Plus, viewer-specific:
-        drop a model file            load / replace the model
+        right mouse button drag      pan
+        drop a model file, Ctrl+O    load / replace the model
         U                            switch between Y and Z pointing up
         numpad . / Home              frame the model (a load does this too)
+        F1                           show the controls, then the licences
         Esc                          quit
 */
 
 #include "Dialogs.h"
+#include "HelpText.h"
 #include "Matrix.h"
 #include "Mesh.h"
 #include "ModelLoader.h"
 #include "PhongShader.h"
+#include "TextOverlay.h"
 #include "WindowIconData.h"
 
 /* Declares all of OpenGL, so GLFW must not */
@@ -26,13 +31,19 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <future>
+#include <memory>
+#include <new>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -40,14 +51,14 @@ namespace {
 
 /* Camera tuning, matching Blender's feel */
 
-/** Degrees of orbit per pixel of middle-button drag. Blender's turntable orbit
+/** Degrees of orbit per pixel of a drag. Blender's turntable orbit
     turns roughly once per window width, which is ~0.3°/px at 1280 px. */
 constexpr float OrbitDegreesPerPixel = 0.3f;
 
 /** Zoom factor per mouse wheel notch, matching Blender's 1.2x per step */
 constexpr float WheelZoomStep = 1.2f;
 
-/** Zoom factor per pixel of a Ctrl+middle-button drag */
+/** Zoom factor per pixel of a Ctrl+drag */
 constexpr float DragZoomStep = 1.01f;
 
 /** Closest and farthest the camera may get to the point it orbits */
@@ -64,8 +75,72 @@ constexpr float FrameMargin = 1.1f;
     a 16:9 window it amounts to 45° horizontally: tan(45°/2)*9/16. */
 constexpr float TanHalfFov = 0.41421356f*9.0f/16.0f;
 
+/** Height of the on-screen text in pixels */
+constexpr float TextSize = 18.0f;
+
+/** Seconds until a load is worth mentioning. Most are over before that, and text
+    that flashes up is only distracting. */
+constexpr double LoadingTextDelay = 0.3;
+
 /** Window title while no model is loaded, and the start of it otherwise */
 constexpr const char* WindowTitle = "Simple 3D Model Viewer";
+
+/** A model file being loaded by another thread */
+struct Load {
+    std::string filename;
+    std::thread thread;
+    double startTime;
+    /** Set by the thread at the very end, everything below is safe to read then */
+    std::promise<void> finished;
+    std::future<void> whenFinished = finished.get_future();
+
+    /** Empty if it failed, in which case there's an error message */
+    std::optional<Mesh> mesh;
+    std::string error;
+    std::uint32_t invalidFaces = 0;
+    /** Bounding box */
+    Vec3 min, max;
+};
+
+/** Load the file and calculate the bounding box, doesn't touch anything else */
+void run(Load& load) {
+    try {
+        load.mesh = ModelLoader::loadModel(load.filename, load.error, load.invalidFaces);
+    } catch(const std::bad_alloc&) {
+        load.error = "Cannot load " + load.filename + ": there is not enough memory";
+    }
+    if(!load.mesh) return;
+
+    /* Bounding box, used to center the model and to fit it into a unit sphere
+       regardless of the units it was exported in. The loader refuses files
+       without faces, so the mesh is guaranteed non-empty and positions[0] is a
+       valid initial value. */
+    Vec3 min = load.mesh->positions[0], max = min;
+    for(const Vec3& position: load.mesh->positions) {
+        min = ::min(min, position);
+        max = ::max(max, position);
+    }
+    /* A single NaN or infinite coordinate poisons min/max and, through them, the
+       whole transform -- the model then disappears without a word. Rebuild the
+       box from the finite positions in that case; the check costs nothing on
+       files that are fine, which is all of them in practice. */
+    const auto isFinite = [](const Vec3& v) {
+        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    };
+    if(!isFinite(min) || !isFinite(max)) {
+        bool found = false;
+        min = max = Vec3{};
+        for(const Vec3& position: load.mesh->positions) {
+            if(!isFinite(position)) continue;
+            min = found ? ::min(min, position) : position;
+            max = found ? ::max(max, position) : position;
+            found = true;
+        }
+    }
+
+    load.min = min;
+    load.max = max;
+}
 
 /**
  * @brief The viewer behind the window
@@ -81,23 +156,40 @@ class ModelViewer {
             the driver isn't capable of it. */
         bool create(GLFWwindow* window);
 
-        /** Load @p filename, replacing the current model; returns @cpp false @ce
-            if the file couldn't be loaded, in which case nothing is changed */
-        bool loadModel(const std::string& filename);
+        /** Start loading @p filename. It replaces the current model once that is
+            done, or the user gets to see an error and nothing changes. */
+        void startLoading(const std::string& filename);
+
+        /** Wait for the file being loaded, but not longer than @p seconds. Returns
+            whether it is finished. */
+        bool waitForLoading(double seconds) const {
+            return _load->whenFinished.wait_for(std::chrono::duration<double>{seconds}) ==
+                std::future_status::ready;
+        }
+
+        /** Whether a file is being loaded */
+        bool isLoading() const { return bool(_load); }
 
         /** Draw the model and show the result */
         void draw();
 
-        /** Whether anything changed since the last @ref draw() */
-        bool needsDraw() const { return _needsDraw; }
+        /** Handle whatever happened since the last call, draw if anything changed
+            and then sleep until something happens */
+        void update();
 
     private:
-        /** What a middle-button drag is currently doing. Like Blender, the mode
+        /** What a drag is currently doing. Like Blender, the mode
             is picked when the button goes down and kept until it's released, so
             pressing Shift mid-drag doesn't turn an orbit into a pan. */
         enum class DragMode { None, Orbit, Pan, Zoom };
 
-        void keyPressed(int key);
+        /** Take over the result of the load that just finished */
+        void finishLoading();
+
+        /** What to show on top of the model, null if nothing */
+        const char* overlayText() const;
+
+        void keyPressed(int key, int modifiers);
         void mouseButton(int button, int action, int modifiers);
         void mouseMoved(double x, double y);
         void mouseScrolled(double offset);
@@ -115,12 +207,22 @@ class ModelViewer {
         Matrix cameraRotation() const { return rotationX(_elevation)*rotationY(_azimuth); }
 
         GLFWwindow* _window = nullptr;
+        /** Window title for the current model */
+        std::string _title = WindowTitle;
         bool _needsDraw = true;
 
         PhongShader _shader;
+        TextOverlay _textOverlay;
         GLuint _vertexArray = 0;
         /** Positions, normals and indices of the model on the GPU */
         GLuint _buffers[3]{};
+
+        /** File being loaded, if any, and the one to go on with after that */
+        std::unique_ptr<Load> _load;
+        std::string _nextFilename;
+
+        /** Page of the help that is open */
+        enum class Help { None, Controls, Licenses } _help = Help::None;
 
         /** CPU-side copy of the loaded mesh, so positions, normals and
             texture coordinates stay accessible */
@@ -158,8 +260,10 @@ class ModelViewer {
             point centered. */
         Vec3 _target;
 
-        /** Middle-button drag in progress, if any, and where the mouse was */
+        /** Drag in progress, if any, the button it belongs to, and where the
+            mouse was */
         DragMode _dragMode = DragMode::None;
+        int _dragButton = 0;
         double _mouseX = 0.0, _mouseY = 0.0;
 };
 
@@ -168,9 +272,17 @@ ModelViewer& viewer(GLFWwindow* window) {
     return *static_cast<ModelViewer*>(glfwGetWindowUserPointer(window));
 }
 
+/** The letter that a key has in the current keyboard layout. GLFW names keys by
+    their position on a US keyboard, which is also what this falls back to for
+    layouts without Latin letters. */
+int letter(int key) {
+    const char* const name = glfwGetKeyName(key, 0);
+    return name && name[0] >= 'a' && name[0] <= 'z' && !name[1] ? name[0] - 'a' + 'A' : key;
+}
+
 bool ModelViewer::create(GLFWwindow* window) {
     _window = window;
-    if(!_shader.create()) return false;
+    if(!_shader.create() || !_textOverlay.create()) return false;
 
     /* Without a depth test the triangles would be drawn in file order, with
        the ones further away sometimes covering the closer ones */
@@ -192,8 +304,8 @@ bool ModelViewer::create(GLFWwindow* window) {
     glfwSetWindowRefreshCallback(window, [](GLFWwindow* window) {
         viewer(window).draw();
     });
-    glfwSetKeyCallback(window, [](GLFWwindow* window, int key, int, int action, int) {
-        if(action == GLFW_PRESS) viewer(window).keyPressed(key);
+    glfwSetKeyCallback(window, [](GLFWwindow* window, int key, int, int action, int modifiers) {
+        if(action == GLFW_PRESS) viewer(window).keyPressed(key, modifiers);
     });
     glfwSetMouseButtonCallback(window, [](GLFWwindow* window, int button, int action, int modifiers) {
         viewer(window).mouseButton(button, action, modifiers);
@@ -206,48 +318,50 @@ bool ModelViewer::create(GLFWwindow* window) {
     });
     /* There is one model at a time, so of several files only the last counts */
     glfwSetDropCallback(window, [](GLFWwindow* window, int count, const char** paths) {
-        if(count) viewer(window).loadModel(paths[count - 1]);
+        if(count) viewer(window).startLoading(paths[count - 1]);
     });
     return true;
 }
 
-bool ModelViewer::loadModel(const std::string& filename) {
-    /* Failures are reported through @p error instead of exceptions so that a
-       bad file can be rejected without touching the currently shown model */
-    std::string error;
-    std::uint32_t invalidFaces;
-    std::optional<Mesh> mesh = ModelLoader::loadModel(filename, error, invalidFaces);
-    if(!mesh) {
-        showErrorDialog(_window, WindowTitle, error);
-        return false;
+void ModelViewer::startLoading(const std::string& filename) {
+    /* A load can't be interrupted, so the new one has to wait for it. Loading both
+       at the same time could take twice the memory. */
+    if(_load) {
+        _nextFilename = filename;
+        return;
     }
 
-    /* Bounding box, used to center the model and to fit it into a unit sphere
-       regardless of the units it was exported in. The loader refuses files
-       without faces, so the mesh is guaranteed non-empty and positions[0] is a
-       valid initial value. */
-    Vec3 min = mesh->positions[0], max = min;
-    for(const Vec3& position: mesh->positions) {
-        min = ::min(min, position);
-        max = ::max(max, position);
+    _load = std::make_unique<Load>();
+    _load->filename = filename;
+    _load->startTime = glfwGetTime();
+    _load->thread = std::thread{[load = _load.get()] {
+        run(*load);
+        load->finished.set_value();
+        /* Wakes up the main loop */
+        glfwPostEmptyEvent();
+    }};
+    glfwSetWindowTitle(_window, (std::string{WindowTitle} + " - loading " + filename).c_str());
+}
+
+void ModelViewer::finishLoading() {
+    _load->thread.join();
+    const std::unique_ptr<Load> load = std::move(_load);
+    _needsDraw = true;
+
+    /* The user has already moved on to another file */
+    if(!_nextFilename.empty()) {
+        startLoading(std::exchange(_nextFilename, {}));
+        return;
     }
-    /* A single NaN or infinite coordinate poisons min/max and, through them, the
-       whole transform -- the model then disappears without a word. Rebuild the
-       box from the finite positions in that case; the check costs nothing on
-       files that are fine, which is all of them in practice. */
-    const auto isFinite = [](const Vec3& v) {
-        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-    };
-    if(!isFinite(min) || !isFinite(max)) {
-        bool found = false;
-        min = max = Vec3{};
-        for(const Vec3& position: mesh->positions) {
-            if(!isFinite(position)) continue;
-            min = found ? ::min(min, position) : position;
-            max = found ? ::max(max, position) : position;
-            found = true;
-        }
+
+    /* A missing or broken file is not fatal, the previous model stays */
+    if(!load->mesh) {
+        glfwSetWindowTitle(_window, _title.c_str());
+        draw();
+        showErrorDialog(_window, WindowTitle, load->error);
+        return;
     }
+    std::optional<Mesh>& mesh = load->mesh;
 
     /* Upload to the GPU, in place of the previous model. UVs stay on the CPU as
        no shader reads them yet. */
@@ -274,18 +388,18 @@ bool ModelViewer::loadModel(const std::string& filename) {
         upload(GL_ELEMENT_ARRAY_BUFFER, _buffers[2], mesh->indices);
 
     std::printf("Loaded %s with %zu vertices and %zu triangles, UVs: %s\n",
-        filename.c_str(), mesh->positions.size(), mesh->triangleCount(),
+        load->filename.c_str(), mesh->positions.size(), mesh->triangleCount(),
         mesh->textureCoordinates.empty() ? "no" : "yes");
 
-    std::string title = std::string{WindowTitle} + " - " + filename;
+    _title = std::string{WindowTitle} + " - " + load->filename;
     /* The loader repairs instead of refusing a file, so say what it had to drop
        -- a partial model shouldn't look like a complete one */
-    if(invalidFaces)
-        title += " (" + std::to_string(invalidFaces) + " broken faces skipped)";
-    glfwSetWindowTitle(_window, title.c_str());
+    if(load->invalidFaces)
+        _title += " (" + std::to_string(load->invalidFaces) + " broken faces skipped)";
+    glfwSetWindowTitle(_window, _title.c_str());
 
-    _fileMin = min;
-    _fileMax = max;
+    _fileMin = load->min;
+    _fileMax = load->max;
     _zUp = mesh->zUp;
     updateTransform();
     /* Keep the CPU-side data around so e.g. the UV attribute is still readable
@@ -299,7 +413,6 @@ bool ModelViewer::loadModel(const std::string& filename) {
     _azimuth = 35.0f;
     _elevation = 20.0f;
     frameModel();
-    return true;
 }
 
 void ModelViewer::updateTransform() {
@@ -374,6 +487,7 @@ void ModelViewer::draw() {
         _shader.use(view*_model,
             perspective(TanHalfFov, float(_width)/float(_height), 0.05f, 100.0f));
 
+        glBindVertexArray(_vertexArray);
         const GLsizei count = GLsizei(_mesh->triangleCount()*3);
         if(_mesh->indices.empty())
             glDrawArrays(GL_TRIANGLES, 0, count);
@@ -381,31 +495,78 @@ void ModelViewer::draw() {
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, nullptr);
     }
 
+    if(const char* const text = overlayText()) {
+        float scale;
+        glfwGetWindowContentScale(_window, &scale, nullptr);
+        _textOverlay.draw(text, TextSize*scale, _width, _height);
+    }
+
     glfwSwapBuffers(_window);
 }
 
-void ModelViewer::keyPressed(int key) {
+const char* ModelViewer::overlayText() const {
+    if(_help == Help::Controls) return ControlsText;
+    if(_help == Help::Licenses) return LicensesText;
+    if(_load) return glfwGetTime() - _load->startTime >= LoadingTextDelay ? "Loading..." : nullptr;
+    if(!_mesh) return "Drop a 3D model here, or press Ctrl + O to open one.\n\nF1 shows the controls.";
+    return nullptr;
+}
+
+void ModelViewer::update() {
+    if(_load && waitForLoading(0.0)) finishLoading();
+    std::string filename;
+    if(finishFileDialog(_window, WindowTitle, filename) && !filename.empty())
+        startLoading(filename);
+    if(_needsDraw) draw();
+
+    /* Sleeps until there is any input, so an idle viewer uses no CPU time. Nobody
+       tells when a file dialog is done, so that has to be checked regularly. */
+    if(isFileDialogOpen()) {
+        glfwWaitEventsTimeout(0.1);
+    } else if(_load && glfwGetTime() - _load->startTime < LoadingTextDelay) {
+        glfwWaitEventsTimeout(LoadingTextDelay);
+        _needsDraw = true;
+    } else {
+        glfwWaitEvents();
+    }
+}
+
+void ModelViewer::keyPressed(int key, int modifiers) {
     /* Blender's Frame Selected and Frame All; there is no selection here, so
        both fit the whole model */
     if(key == GLFW_KEY_HOME || key == GLFW_KEY_KP_DECIMAL) {
         frameModel();
-    } else if(key == GLFW_KEY_U && _mesh) {
+    } else if(key == GLFW_KEY_F1) {
+        _help = _help == Help::None ? Help::Controls :
+            _help == Help::Controls ? Help::Licenses : Help::None;
+        _needsDraw = true;
+    } else if(key == GLFW_KEY_ESCAPE) {
+        if(_help == Help::None) glfwSetWindowShouldClose(_window, GLFW_TRUE);
+        _help = Help::None;
+        _needsDraw = true;
+    } else if(letter(key) == GLFW_KEY_O && (modifiers & GLFW_MOD_CONTROL)) {
+        openFileDialog(_window);
+    } else if(letter(key) == GLFW_KEY_U && _mesh) {
         _zUp = !_zUp;
         updateTransform();
         frameModel();
-    } else if(key == GLFW_KEY_ESCAPE) {
-        glfwSetWindowShouldClose(_window, GLFW_TRUE);
     }
 }
 
 void ModelViewer::mouseButton(int button, int action, int modifiers) {
-    /* Only the middle button navigates, and only it starts a drag. The modifier
-       pressed at this moment decides what the drag will do for its whole
-       duration. */
-    if(button != GLFW_MOUSE_BUTTON_MIDDLE) return;
+    /* The first button that goes down decides, together with the modifier pressed
+       at this moment, what the drag will do until it is released */
+    if(action == GLFW_RELEASE) {
+        if(button == _dragButton) _dragMode = DragMode::None;
+        return;
+    }
+    if(_dragMode != DragMode::None) return;
 
-    if(action == GLFW_RELEASE)
-        _dragMode = DragMode::None;
+    _dragButton = button;
+    if(button == GLFW_MOUSE_BUTTON_RIGHT)
+        _dragMode = DragMode::Pan;
+    else if(button != GLFW_MOUSE_BUTTON_LEFT && button != GLFW_MOUSE_BUTTON_MIDDLE)
+        return;
     else if(modifiers & GLFW_MOD_SHIFT)
         _dragMode = DragMode::Pan;
     else if(modifiers & GLFW_MOD_CONTROL)
@@ -516,9 +677,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    /* Something to look at while a large file loads or an error is shown */
-    viewer.draw();
-
     /* The model file can be passed as the first command-line argument. Without
        one, show the sample model when started from the project root. It isn't
        there on anyone else's machine, which is nothing to complain about. */
@@ -526,19 +684,19 @@ int main(int argc, char** argv) {
     const char* const sample = "test_geometry/model.obj";
     std::error_code errorCode;
     if(filename.empty() && std::filesystem::exists(sample, errorCode)) filename = sample;
-
-    /* A missing or broken model is not fatal: the window stays open so a file
-       can be dropped into it */
-    if(filename.empty() || !viewer.loadModel(filename))
-        glfwSetWindowTitle(window, (std::string{WindowTitle} +
-            " - drop an OBJ, FBX, GLB, glTF or STL file here").c_str());
-
-    while(!glfwWindowShouldClose(window)) {
-        if(viewer.needsDraw()) viewer.draw();
-        /* Sleeps until there is any input, so an idle viewer uses no CPU time */
-        glfwWaitEvents();
+    if(!filename.empty()) {
+        viewer.startLoading(filename);
+        /* Most files are done in no time. Drawing an empty window first would only
+           delay them, as the upload has to wait until the driver is through. */
+        viewer.waitForLoading(0.05);
     }
 
+    while(!glfwWindowShouldClose(window)) viewer.update();
+
+    closeFileDialog();
+    /* A load can't be interrupted, so rather than waiting for it leave it to the
+       system to clean up */
+    if(viewer.isLoading()) std::_Exit(0);
     glfwTerminate();
     return 0;
 }

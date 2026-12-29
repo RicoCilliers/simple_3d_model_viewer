@@ -72,8 +72,11 @@ target_link_libraries(loaders PRIVATE cgltf fast_float meshoptimizer ufbx)
 # The viewer is a windowed application, otherwise a console opens next to it
 add_executable(model_viewer WIN32
     src/Dialogs.cpp
+    src/FontData.cpp
     src/main.cpp
     src/PhongShader.cpp
+    src/Shader.cpp
+    src/TextOverlay.cpp
     src/WindowIconData.cpp)
 
 # Two kinds of icon, see resources/README.md: the runtime window icon comes from
@@ -102,7 +105,16 @@ if(WIN32)
     target_sources(model_viewer PRIVATE resources/utf8.manifest)
 endif()
 
-target_link_libraries(model_viewer PRIVATE glad glfw loaders)
+find_package(Threads REQUIRED)
+target_link_libraries(model_viewer PRIVATE glad glfw loaders Threads::Threads)
+if(WIN32)
+    # The open-file dialog
+    target_link_libraries(model_viewer PRIVATE comdlg32)
+endif()
+if(MSVC)
+    # The texts contain a few non-English characters
+    target_compile_options(model_viewer PRIVATE /utf-8)
+endif()
 # Runs on Linux distributions with an older C++ library than the one it was built
 # with. The C library stays shared, so build on the oldest one to be supported.
 if(UNIX AND NOT APPLE)

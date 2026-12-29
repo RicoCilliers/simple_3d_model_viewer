@@ -12,10 +12,12 @@ files taken, the licence and how to update it.
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | string-to-float conversion |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 + 85cd623 | MIT | glTF parsing |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | decompressing glTF buffers |
+| [Go Mono](https://go.dev/blog/go-fonts) | v0.49.0 | BSD-3-Clause | the on-screen text |
 
 Ground rule for anything added here: permissive licence only (MIT, BSD, zlib,
-Apache-2.0, public domain), the licence file kept next to the code, and the pin
-recorded above. Blender is GPL-2.0-or-later -- it is a source of ideas for this
+Apache-2.0, public domain), the licence file kept next to the code, the pin
+recorded above, and the notice added to `src/HelpText.h`, as most of these licences
+want it to come with the program. Blender is GPL-2.0-or-later -- it is a source of ideas for this
 project (the OBJ loader pointer scanning, deferred repair and the fast_float
 choice all came from reading its importer), never a source of code.
 
@@ -128,3 +130,14 @@ Only the codecs, for glTF files using `EXT_meshopt_compression` or
 
 1. Copy the files listed above from the new version, and update it here.
 2. Rebuild and run `loader_tests`.
+
+## Go Mono
+
+* **Version:** golang.org/x/image v0.49.0 (pinned)
+* **Source:** https://github.com/golang/image/tree/v0.49.0/font/gofont/ttfs
+* **Files:** `LICENSE`, which is the `README` there. The font itself, `Go-Mono.ttf`,
+  is only needed to run `tools/make_font.py`, so it isn't kept here.
+* **License:** BSD-3-Clause -- see `LICENSE`
+
+`src/FontData.cpp` has the ASCII characters, and the few others that names in the
+licences need, as 16x32 pixel pictures.

@@ -9,17 +9,19 @@ install.
 
 ## Controls
 
-Navigation follows Blender's default keymap:
+Navigation follows Blender's default keymap, with the left button doing the same as
+the middle one. `F1` shows the controls in the viewer.
 
 | Input                     | Action                   |
 | ------------------------- | ------------------------ |
-| middle mouse drag         | orbit                    |
-| shift + middle mouse drag | pan                      |
-| ctrl + middle mouse drag  | zoom                     |
+| left / middle drag        | orbit                    |
+| shift + left / middle drag, right drag | pan         |
+| ctrl + left / middle drag | zoom                     |
 | mouse wheel               | zoom, 1.2x per notch     |
-| drag & drop               | load / replace the model |
+| drag & drop, `Ctrl+O`     | load / replace the model |
 | `numpad .` / `Home`       | frame the model          |
 | `U`                       | switch between Y and Z up |
+| `F1`                      | controls, then licences  |
 | `Esc`                     | quit                     |
 
 ## Dependencies
@@ -30,6 +32,7 @@ Navigation follows Blender's default keymap:
 | [glad](https://github.com/Dav1dde/glad) | 2.0.0-beta | CC0, Apache-2.0 and MIT | vendored | loading the OpenGL functions, comes with GLFW |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
+| [Go Mono](https://go.dev/blog/go-fonts) | v0.49.0 | BSD-3-Clause | as pictures | the on-screen text |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15+ | MIT | vendored | glTF parsing |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | vendored | decompressing glTF buffers |
 | OpenGL | 3.3 | -- | graphics driver | rendering |
@@ -89,8 +92,8 @@ ctest --test-dir build --output-on-failure
 
 ## Running
 
-With no arguments the viewer opens empty and waits for a file to be dropped into
-it -- unless it is started from the project root, where it loads
+With no arguments the viewer opens empty and waits for a file, dropped into it or
+chosen with `Ctrl+O` -- unless it is started from the project root, where it loads
 `test_geometry/model.obj`. Any model file can be
 passed as the first argument instead:
 
@@ -101,9 +104,9 @@ build\model_viewer.exe D:\models\thing.fbx
 ```
 
 If the file is missing or can't be parsed a message box says why, and the window
-stays open and waits -- drag a model file from Explorer onto it to load
-it. Dropping another file replaces the current model and re-frames it; a file
-that fails to load leaves the current model untouched. The window title shows
+stays open and waits. Loading another file replaces the current model and re-frames
+it; a file that fails to load leaves the current model untouched. Files load in the
+background, so the current model stays usable meanwhile. The window title shows
 the loaded file, and how many broken faces had to be skipped if there were any.
 
 File names can contain any character. That relies on `resources/utf8.manifest`,
@@ -132,17 +135,21 @@ and keeps the recorded numbers.
 ## Implementation notes
 
 * `src/main.cpp` -- the application: GLFW window, Phong-shaded mesh,
-  Blender-style navigation (middle button orbit, shift+middle pan, ctrl+middle
-  zoom; the drag mode is latched when the button goes down, like Blender),
+  Blender-style navigation (the drag mode is latched when the button goes down, like Blender),
   model centering/scaling and framing. It draws only when something changed and
-  sleeps the rest of the time.
+  sleeps the rest of the time. A thread loads the file, one at a time; the main one
+  uploads the result, as only that has the OpenGL context.
 * `src/PhongShader.{h,cpp}` -- the shader the model is drawn with: two point
   lights, an ambient term, a diffuse term per light and a specular one wherever the
   surface faces the light. Lights and material are constants in the shader.
 * `src/Matrix.h` -- the matrix operations the camera needs.
-* `src/Dialogs.{h,cpp}` -- error messages, as GLFW has no dialogs. A message box on
-  Windows; Linux has no such thing, so there it starts zenity, kdialog or xmessage,
-  whichever is installed, and prints to the terminal too.
+* `src/Dialogs.{h,cpp}` -- error messages and choosing a file, as GLFW has no
+  dialogs. Native ones on Windows; Linux has no such thing, so there it starts
+  zenity or kdialog, whichever is installed (or xmessage, for errors only).
+* `src/TextOverlay.{h,cpp}` -- the on-screen text: one quad per character, with a
+  picture of it from `src/FontData.{h,cpp}`, which `tools/make_font.py` generates.
+  `src/HelpText.h` has what `F1` shows, including the notices the licences of the
+  vendored code ask for.
 * `src/Mesh.h` -- the mesh type all loaders return, and the few vector operations
   they need. It uses no library types.
 * `src/ModelLoader.{h,cpp}` -- picks the loader, by signature for binary FBX and GLB
