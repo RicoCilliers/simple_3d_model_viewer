@@ -9,3 +9,33 @@
 #define IDI_VIEWER 1
 
 IDI_VIEWER ICON "viewer.ico"
+
+/* The Details tab of the file properties. "Open with" lists the program under its
+   FileDescription. */
+
+#include <winver.h>
+#include "Version.h"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VIEWER_VERSION_NUMBERS
+PRODUCTVERSION VIEWER_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        /* US English, Unicode */
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Simple 3D Model Viewer"
+            VALUE "FileVersion", VIEWER_VERSION
+            VALUE "OriginalFilename", "model_viewer.exe"
+            VALUE "ProductName", "Simple 3D Model Viewer"
+            VALUE "ProductVersion", VIEWER_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

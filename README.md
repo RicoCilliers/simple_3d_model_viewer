@@ -4,6 +4,21 @@ A small, fast viewer for 3D models on Windows and Linux. It is a single file tha
 
 ![the viewer showing test_geometry/model.obj](docs/screenshot.png)
 
+## Download
+
+- [Windows](../../releases/latest/download/model_viewer-windows-x64.zip)
+- [Linux](../../releases/latest/download/model_viewer-linux-x64.tar.gz), for Ubuntu 22.04, Debian 12 and anything newer
+
+Unpack it and start `model_viewer`. All versions are on the [releases page](../../releases).
+
+### "Windows protected your PC"
+
+Windows may show this warning when you start the viewer for the first time, because the program isn't signed. A signature tells Windows who made a program, but the certificate for it usually costs money. The warning doesn't mean that something harmful was found.
+
+If you downloaded the viewer from the releases page above, click **More info** and then **Run anyway**. Don't do that with a copy from anywhere else.
+
+On Windows 11, Smart App Control can block the viewer without offering that button. In that case you can [build it yourself](#building), though Smart App Control may block that copy too.
+
 ## Using it
 
 Drop a model into the window, press `Ctrl+O`, or drop a file onto the program itself. Loading another file replaces the current model.
@@ -81,6 +96,14 @@ The tests don't open a window, so start the viewer as well after touching the re
 
 `obj_loader_bench` measures how fast a file loads, whatever its format, and prints a hash that shows whether the resulting mesh changed. See `tools/README.md`.
 
+### Making a release
+
+1. Set the new version in `CMakeLists.txt`, then commit and push it.
+2. Tag that commit with the version and push the tag, for example `git tag v1.0.0` and `git push origin v1.0.0`.
+3. GitHub builds and tests both downloads and puts them into a draft release, see `.github/workflows/release.yml`. Try them, write the notes and publish the draft.
+
+To try the build without a release, start the workflow by hand on the Actions page.
+
 ## Libraries
 
 | Library | Licence | Used for |
@@ -111,6 +134,7 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 | `TextOverlay`, `FontData`, `HelpText.h` | The on-screen text |
 | `Dialogs` | Error messages and the open dialog |
 | `WindowIconData` | The window icon, see `resources/README.md` |
+| `Version.h.in` | The version, filled in from `CMakeLists.txt` |
 
 - **Drawing** happens only when something changed. The rest of the time the viewer sleeps.
 - **Loading** runs in a second thread, one file at a time. The main thread uploads the result to the graphics card, as only that one can use OpenGL.
@@ -126,3 +150,7 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 - **STL**: binary files are recognized by their exact size, because some of them start with `solid` like ASCII ones.
 
 Texture coordinates are kept in memory for future features such as mask painting, but nothing uses them yet.
+
+## Licence
+
+Public domain under the [Unlicense](LICENSE): do whatever you like with it, no attribution needed. The libraries keep their own licences, listed above and shown by pressing `F1` twice in the viewer.

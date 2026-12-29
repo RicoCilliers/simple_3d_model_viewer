@@ -1,0 +1,4 @@
+/* Filled in by CMake from the version in CMakeLists.txt. Also read by the Windows
+   resource compiler, so there can be nothing but macros. */
+#define VIEWER_VERSION "@PROJECT_VERSION@"
+#define VIEWER_VERSION_NUMBERS @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0

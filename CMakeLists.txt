@@ -4,7 +4,10 @@ cmake_minimum_required(VERSION 3.21)
 # installing anything. The equivalent for GCC and Clang is further below.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# The version is shown by F1 and in the properties of the Windows executable, and
+# a release is tagged with it, see README.md
 project(simple_3d_model_viewer
+    VERSION 1.0.0
     DESCRIPTION "Minimal 3D model viewer"
     LANGUAGES C CXX)
 
@@ -79,6 +82,9 @@ add_executable(model_viewer WIN32
     src/TextOverlay.cpp
     src/WindowIconData.cpp)
 
+configure_file(src/Version.h.in generated/Version.h @ONLY)
+target_include_directories(model_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+
 # Two kinds of icon, see resources/README.md: the runtime window icon comes from
 # the C++ array in src/WindowIconData.cpp, while the icon of the executable file
 # itself has to be compiled into it as a Windows resource.
@@ -90,9 +96,9 @@ if(WIN32)
     target_sources(model_viewer PRIVATE resources/viewer.rc)
     # rc.exe reads viewer.ico by name, which CMake can't see, so without this a
     # regenerated icon wouldn't trigger a rebuild and the executable would keep
-    # the old one
+    # the old one. The same goes for the version.
     set_source_files_properties(resources/viewer.rc PROPERTIES
-        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/viewer.ico")
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/viewer.ico;${CMAKE_CURRENT_BINARY_DIR}/generated/Version.h")
 endif()
 # A windowed application starts in WinMain() by default, this one has main()
 if(MSVC)

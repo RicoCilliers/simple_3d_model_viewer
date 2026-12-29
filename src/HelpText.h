@@ -7,8 +7,12 @@
     the program, so a new library has to be added here too.
 */
 
+#include "Version.h"
+
 constexpr const char* ControlsText =
-R"(Left or middle drag   rotate
+"Simple 3D Model Viewer " VIEWER_VERSION R"(
+
+Left or middle drag   rotate
 Right drag            move, also Shift + left or middle drag
 Mouse wheel           zoom, also Ctrl + left or middle drag
 Home                  fit the model into the window

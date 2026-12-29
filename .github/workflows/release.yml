@@ -1,0 +1,126 @@
+# Builds the downloads for Windows and Linux. A pushed version tag also drafts a
+# release with them, which stays invisible until someone publishes it. Started by
+# hand on the Actions page it only builds and tests, as a trial.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the tag with the version in CMakeLists.txt
+        run: |
+          version=$(sed -nE 's/^ +VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          echo "Version $version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but CMakeLists.txt has version $version"
+            exit 1
+          fi
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          cmake -S . -B build
+          cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        run: |
+          mkdir package
+          cp build/Release/model_viewer.exe package
+          cp LICENSE package/LICENSE.txt
+          cd package
+          7z a ../model_viewer-windows-x64.zip *
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: model_viewer-windows-x64.zip
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    # The viewer needs a C library at least as new as the one it was built with,
+    # so this decides which distributions it runs on
+    container: ubuntu:22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # The same list as in README.md
+      - name: Install the compiler and the window system headers
+        run: |
+          apt-get update
+          apt-get install -y build-essential cmake pkg-config xorg-dev libwayland-dev libxkbcommon-dev
+        env:
+          DEBIAN_FRONTEND: noninteractive
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package
+        run: |
+          mkdir model_viewer
+          cp build/model_viewer LICENSE model_viewer
+          strip model_viewer/model_viewer
+          tar -czf model_viewer-linux-x64.tar.gz model_viewer
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: model_viewer-linux-x64.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+
+      # GitHub allows any number of drafts for the same tag
+      - name: Stop if there already is a release
+        run: |
+          tags=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::There already is a release or a draft for $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      - name: Draft the release
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Simple 3D Model Viewer ${GITHUB_REF_NAME#v}" --notes "" \
+            model_viewer-windows-x64.zip model_viewer-linux-x64.tar.gz
