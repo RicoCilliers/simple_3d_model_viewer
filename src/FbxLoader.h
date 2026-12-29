@@ -11,22 +11,17 @@
     exactly what ufbx does.
 */
 
+#include <optional>
 #include <string>
 
-#include <Corrade/Containers/Optional.h>
-
-#include <Magnum/Magnum.h>
-#include <Magnum/Trade/MeshData.h>
+#include "Mesh.h"
 
 namespace FbxLoader {
 
 /** @brief Load a binary or ASCII FBX file through ufbx
  *
- * Returns all meshes of the file merged into one indexed triangle
- * @ref Magnum::Trade::MeshData with
- * @ref Magnum::Trade::MeshAttribute::Position and
- * @ref Magnum::Trade::MeshAttribute::Normal attributes, plus
- * @ref Magnum::Trade::MeshAttribute::TextureCoordinates if any mesh has them.
+ * Returns all meshes of the file merged into one indexed triangle @ref Mesh,
+ * with texture coordinates only if any mesh has them. @p filename is in UTF-8.
  *
  * Node transforms are baked into the vertices, so a mesh instanced by several
  * nodes appears once per instance and everything can be drawn by the existing
@@ -34,10 +29,10 @@ namespace FbxLoader {
  * normals get some generated. Materials, skinning and animation are ignored --
  * only static geometry is read.
  *
- * Returns @ref Corrade::Containers::NullOpt and fills @p error in case the file
+ * Returns @ref std::nullopt and fills @p error in case the file
  * cannot be opened or parsed.
  */
-Corrade::Containers::Optional<Magnum::Trade::MeshData> loadFbx(const std::string& filename, std::string& error);
+std::optional<Mesh> loadFbx(const std::string& filename, std::string& error);
 
 }  // namespace FbxLoader
 

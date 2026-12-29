@@ -7,8 +7,7 @@
     It replaces exactly the subset of that shader which the viewer used: the same
     setter names, the same uniforms and the same maths, so the rendered image is
     unchanged. Vertex attributes are expected at location 0 (position) and 5
-    (normal), which is what MeshTools::compile() binds them to -- that is the
-    Magnum convention, and the reason for those two numbers.
+    (normal), the numbers Magnum's own shaders use.
 */
 
 #include <initializer_list>
@@ -18,6 +17,7 @@
 #include <Magnum/GL/AbstractShaderProgram.h>
 #include <Magnum/GL/Mesh.h>
 #include <Magnum/Magnum.h>
+#include <Magnum/Tags.h>
 #include <Magnum/Math/Color.h>
 #include <Magnum/Math/Matrix3.h>
 #include <Magnum/Math/Matrix4.h>
@@ -31,6 +31,9 @@ class PhongShader: public Magnum::GL::AbstractShaderProgram {
         constexpr static Magnum::UnsignedInt LightCount = 2;
 
         explicit PhongShader();
+
+        /** Empty instance that doesn't need a GL context, to be moved over */
+        explicit PhongShader(Magnum::NoCreateT) noexcept: Magnum::GL::AbstractShaderProgram{Magnum::NoCreate} {}
 
         PhongShader& setProjectionMatrix(const Magnum::Matrix4& matrix);
         PhongShader& setTransformationMatrix(const Magnum::Matrix4& matrix);
@@ -47,15 +50,15 @@ class PhongShader: public Magnum::GL::AbstractShaderProgram {
         void draw(Magnum::GL::Mesh& mesh);
 
     private:
-        Magnum::Int _projectionMatrixLocation,
-            _transformationMatrixLocation,
-            _normalMatrixLocation,
-            _lightPositionsLocation,
-            _lightColorsLocation,
-            _ambientColorLocation,
-            _diffuseColorLocation,
-            _specularColorLocation,
-            _shininessLocation;
+        Magnum::Int _projectionMatrixLocation = -1,
+            _transformationMatrixLocation = -1,
+            _normalMatrixLocation = -1,
+            _lightPositionsLocation = -1,
+            _lightColorsLocation = -1,
+            _ambientColorLocation = -1,
+            _diffuseColorLocation = -1,
+            _specularColorLocation = -1,
+            _shininessLocation = -1;
 };
 
 }  // namespace Render

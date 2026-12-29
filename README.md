@@ -25,16 +25,17 @@ Navigation follows Blender's default keymap:
 
 | Dependency | Version | Licence | How | What it does here |
 | --- | --- | --- | --- | --- |
-| [Corrade](https://corrade.graphics) | 2020.06 | MIT | vcpkg | `Containers` (arrays, optional, strided views) and `Utility::Debug`, plus the vocabulary types the Magnum API is built on |
-| [Magnum](https://magnum.graphics) | 2020.06 | MIT | vcpkg | `GL` (mesh, buffer and shader program wrappers), `Platform::Sdl2Application` (window, GL context, input), `Trade::MeshData`, `MeshTools::compile()` |
+| [Corrade](https://corrade.graphics) | 2020.06 | MIT | vcpkg | `Containers` (array views) and `Utility::Debug`, plus the vocabulary types the Magnum API is built on |
+| [Magnum](https://magnum.graphics) | 2020.06 | MIT | vcpkg | `GL` (mesh, buffer and shader program wrappers), `Platform::Sdl2Application` (window, GL context, input) |
 | [SDL2](https://www.libsdl.org) | 2.32.10 | zlib | vcpkg | window, OpenGL context, input, file drops |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
 | OpenGL | system `opengl32` | -- | system | rendering |
 
-The three vcpkg packages (pin `C:/dev/vcpkg`, `x64-windows` triplet) are the only
-thing that has to exist on the machine to configure the project. The two vendored
-libraries are compiled in, so a deployed copy needs no plugin DLLs;
+The three vcpkg packages (pin `C:/dev/vcpkg`, `x64-windows-static` triplet) are the
+only thing that has to exist on the machine to configure the project. Everything
+is linked statically, the C++ runtime included, so `model_viewer.exe` is the whole
+application: it runs on its own, with no DLLs and nothing to install;
 `third_party/README.md` pins each of them, records the licence and describes how
 to update it.
 
@@ -55,6 +56,9 @@ MSVC (Visual Studio 2022/2026) and CMake 3.21+ are required.
 :: from a shell with the MSVC environment, e.g. after
 ::   "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
 
+:: once, to get the static libraries
+C:\dev\vcpkg\vcpkg install "magnum[core,gl,sdl2application]" --triplet x64-windows-static
+
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
       -DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake
 cmake --build build
@@ -62,10 +66,23 @@ cmake --build build
 
 Without Ninja, drop `-G Ninja` and let CMake pick the Visual Studio generator.
 
+A `build/` directory configured for the `x64-windows` triplet keeps using it;
+add `--fresh` to the first command to switch it over.
+
+## Testing
+
+`loader_tests` loads the small files in `test_geometry/` and checks the meshes
+that come out. Run it after touching a loader:
+
+```bat
+ctest --test-dir build --output-on-failure
+```
+
 ## Running
 
-Run the executable from the project root: with no arguments it loads
-`test_geometry/model.obj`, and any OBJ or FBX (binary or ASCII) file can be
+With no arguments the viewer opens empty and waits for a file to be dropped into
+it -- unless it is started from the project root, where it loads
+`test_geometry/model.obj`. Any OBJ or FBX (binary or ASCII) file can be
 passed as the first argument instead:
 
 ```bat
@@ -74,18 +91,17 @@ build\model_viewer.exe test_geometry\some-other-model.obj
 build\model_viewer.exe D:\models\thing.fbx
 ```
 
-If the file is missing or can't be parsed the window stays open (it does not
-exit) and waits -- drag an `.obj` or `.fbx` file from Explorer onto it to load
+If the file is missing or can't be parsed a message box says why, and the window
+stays open and waits -- drag an `.obj` or `.fbx` file from Explorer onto it to load
 it. Dropping another file replaces the current model and re-frames it; a file
 that fails to load leaves the current model untouched. The window title shows
-the loaded file.
+the loaded file, and how many broken faces had to be skipped if there were any.
 
-All required DLLs (SDL2, Magnum, Corrade) are copied next to the executable by
-the build. The default model path is relative to the *working directory*, so run
-the executable from the project root, or pass an explicit path.
+File names can contain any character. That relies on `resources/utf8.manifest`,
+which needs Windows 10 version 1903 or newer.
 
-`test_geometry/` holds the sample models used for testing and benchmarking -- an
-OBJ, three FBX variants, and a set of generated meshes for the loader benchmark
+`test_geometry/` holds the sample models used for testing and benchmarking -- a
+few OBJ and FBX files, and a set of generated meshes for the loader benchmark
 that are gitignored -- see `test_geometry/README.md`.
 
 ## Benchmarking
@@ -119,8 +135,9 @@ and keeps the recorded numbers.
   part of the deployment; it exposes the same setters and reproduces that
   shader's maths, so the frame it renders is pixel-identical (checked by
   diffing screenshots of both builds). Vertex attributes are expected at
-  location 0 (position) and 5 (normal), which is what `MeshTools::compile()`
-  binds them to.
+  location 0 (position) and 5 (normal).
+* `src/Mesh.h` -- the mesh type both loaders return, and the few vector operations
+  they need. It uses no library types, so the loaders don't depend on Magnum.
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
   arrive through a 1 MB buffer and are scanned with pointers and `memcmp` keyword
   matching instead of `std::getline`/`std::istringstream`/`std::stoi`, floats are
@@ -137,7 +154,8 @@ and keeps the recorded numbers.
   whose indices point outside the v/vt/vn lists is dropped, a triangle that uses
   the same position twice is dropped, and `ObjLoader::LoadStats` reports both so
   the viewer can print how much of the file it had to skip. UV and normal
-  indices are ignored when the file defines no vt/vn list at all. Nothing else
+  indices are ignored when the file defines no vt/vn list at all, and a face may
+  leave them out even if others have them. Nothing else
   is validated -- this is a previewer, and the mesh is not checked for
   manifoldness, winding or duplicate faces.
 * `src/FbxLoader.{h,cpp}` -- FBX support through the vendored
@@ -146,7 +164,7 @@ and keeps the recorded numbers.
   deployed), so ufbx is compiled straight into the executable instead. The
   loader walks the scene's *nodes* rather than its meshes, baking each node
   transform into the vertices, so a mesh instanced by several nodes is emitted
-  once per instance and every mesh can be merged into one `Trade::MeshData` for
+  once per instance and every mesh can be merged into one `Mesh` for
   the existing single-mesh renderer. Load options ask for a Y-up right-handed
   scene (so Z-up files arrive upright) with generated normals where a file has
   none; polygons are triangulated with ufbx's helper, which also handles quads
@@ -166,11 +184,9 @@ support polygons (quads etc.) -- see its
 Blender exports quads by default (the bundled `test_geometry/model.obj` is made of
 quads), so
 the plugin returns no mesh for it. The built-in loader triangulates polygons
-with a triangle fan, generates smooth normals when the file has none, and
-produces a `Trade::MeshData` that is then uploaded with `MeshTools::compile()`.
+with a triangle fan and generates smooth normals for faces that have none.
 
-Texture coordinates are loaded as
-`Trade::MeshAttribute::TextureCoordinates` and stay available in the mesh for
+Texture coordinates are loaded and stay available in the mesh for
 future features (mask painting), but no texture is bound -- the shader in
 `src/PhongShader.{h,cpp}` reads only position and normal, so UVs have no
 visual effect yet. Materials and multiple objects are ignored; all objects are

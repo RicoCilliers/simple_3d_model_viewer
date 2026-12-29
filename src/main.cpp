@@ -1,5 +1,5 @@
 /*
-    Simple 3D model viewer -- displays a single .obj file in a window.
+    Simple 3D model viewer -- displays a single .obj or .fbx file in a window.
 
     Navigation follows Blender's default keymap:
         middle mouse button drag     orbit
@@ -14,6 +14,7 @@
 */
 
 #include "FbxLoader.h"
+#include "Mesh.h"
 #include "ObjLoader.h"
 #include "PhongShader.h"
 #include "WindowIconData.h"
@@ -21,13 +22,18 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
-#include <Corrade/Containers/Optional.h>
-#include <Corrade/Containers/StridedArrayView.h>
+#include <Corrade/Containers/ArrayView.h>
 #include <Corrade/Utility/Debug.h>
 
+#include <Magnum/GL/Attribute.h>
+#include <Magnum/GL/Buffer.h>
 #include <Magnum/GL/DefaultFramebuffer.h>
 #include <Magnum/GL/Mesh.h>
 #include <Magnum/GL/Renderer.h>
@@ -37,9 +43,7 @@
 #include <Magnum/Math/Matrix4.h>
 #include <Magnum/Math/Range.h>
 #include <Magnum/Math/Vector2.h>
-#include <Magnum/MeshTools/Compile.h>
 #include <Magnum/Platform/Sdl2Application.h>
-#include <Magnum/Trade/MeshData.h>
 
 /* Has to come after Magnum/Platform/Sdl2Application.h, which defines
    SDL_MAIN_HANDLED so SDL doesn't rename our main() to SDL_main() */
@@ -69,6 +73,9 @@ constexpr Float MaxDistance = 100.0f;
     a model, i.e. how much empty space is left around it. 1.1 keeps the tight
     axis of the model at roughly 90% of the view. */
 constexpr Float FrameMargin = 1.1f;
+
+/** Window title while no model is loaded, and the start of it otherwise */
+constexpr const char* WindowTitle = "Simple 3D Model Viewer";
 
 /** @brief Lowercase extension of @p filename, including the dot
  *
@@ -154,6 +161,10 @@ class ModelViewer: public Platform::Application {
            fine to override (access control doesn't apply to overrides). */
         void anyEvent(SDL_Event& event) override;
 
+        /** Tell the user about a problem. The viewer has no console, so this is
+            the only place where they would see it. */
+        void showError(const std::string& message);
+
         /** Load @p filename, replacing the current model; returns @cpp false @ce
             if the file couldn't be loaded, in which case nothing is changed */
         bool loadModel(const std::string& filename);
@@ -163,15 +174,17 @@ class ModelViewer: public Platform::Application {
             it. Does nothing if no model is loaded or the window has no area. */
         void frameModel();
 
-        GL::Mesh _mesh;
+        /* The GL objects are created empty, as they are constructed before the
+           constructor below had a chance to create the GL context */
+        GL::Mesh _mesh{NoCreate};
 
         /** CPU-side copy of the loaded mesh, so positions, normals and
             texture coordinates stay accessible (the GL::Mesh above lives only
             on the GPU) */
-        Containers::Optional<Trade::MeshData> _meshData;
+        std::optional<Mesh> _meshData;
 
         /** Blinn-Phong shader with two light sources, see PhongShader.h */
-        Render::PhongShader _shader;
+        Render::PhongShader _shader{NoCreate};
 
         /** Transformation centering the model at origin and scaling it into a
             unit-radius sphere */
@@ -207,16 +220,26 @@ class ModelViewer: public Platform::Application {
 };
 
 ModelViewer::ModelViewer(const Arguments& arguments):
-    Platform::Application{arguments,
-        /* Window properties and GL context properties are passed separately,
-           as they describe two different things. Resizable is what gives the
-           window a maximize button and drag handles -- without it SDL creates a
-           fixed-size window and the maximize button is disabled. */
-        Configuration{}.setTitle("Simple 3D Model Viewer").setSize({1280, 720})
-            .setWindowFlags(Configuration::WindowFlag::Resizable),
-        /* 4x MSAA to smooth the silhouette of low-poly meshes */
-        GLConfiguration{}.setSampleCount(4)}
+    Platform::Application{arguments, NoCreate}
 {
+    /* Window properties and GL context properties are passed separately, as they
+       describe two different things. Resizable is what gives the window a
+       maximize button and drag handles -- without it SDL creates a fixed-size
+       window and the maximize button is disabled. */
+    Configuration configuration;
+    configuration.setTitle(WindowTitle).setSize({1280, 720})
+        .setWindowFlags(Configuration::WindowFlag::Resizable);
+    /* 4x MSAA to smooth the silhouette of low-poly meshes; it's only a nicety,
+       so go without it if the driver refuses. If that fails as well there's no
+       usable OpenGL, and without a message the viewer would just never appear. */
+    if(!tryCreate(configuration, GLConfiguration{}.setSampleCount(4)) &&
+       !tryCreate(configuration)) {
+        showError("Cannot create an OpenGL 3.3 window. Updating the graphics driver may help.");
+        std::exit(1);
+    }
+
+    _shader = Render::PhongShader{};
+
     /* Title bar, Alt+Tab and taskbar icon; the icon that Explorer shows for the
        .exe itself can't be set from code, that one is a Windows resource, see
        resources/viewer.rc. */
@@ -246,12 +269,11 @@ ModelViewer::ModelViewer(const Arguments& arguments):
         .setSpecularColor(Color4{0.5f, 0.5f, 0.5f, 1.0f})
         .setShininess(60.0f);
 
-    /* The model file can be passed as the first command-line argument; it
-       defaults to test_geometry/model.obj relative to the working directory.
-       Magnum parses and removes its own --magnum-* options in the Application
+    /* The model file can be passed as the first command-line argument. Magnum
+       parses and removes its own --magnum-* options in the Application
        constructor and compacts argc/argv, so anything left that doesn't look
        like an option is the model path. */
-    std::string filename = "test_geometry/model.obj";
+    std::string filename;
     for(int i = 1; i != arguments.argc; ++i) {
         const std::string argument = arguments.argv[i];
         if(!argument.empty() && argument[0] != '-') {
@@ -260,12 +282,24 @@ ModelViewer::ModelViewer(const Arguments& arguments):
         }
     }
 
+    /* Without one, show the sample model when started from the project root. It
+       isn't there on anyone else's machine, which is nothing to complain about. */
+    const char* const sample = "test_geometry/model.obj";
+    std::error_code errorCode;
+    if(filename.empty() && std::filesystem::exists(sample, errorCode)) filename = sample;
+
     /* A missing or broken model is not fatal: the window stays open so a file
        can be dropped into it */
-    if(!loadModel(filename))
-        Debug{} << "Drag an .obj file into the window to load it";
+    if(filename.empty() || !loadModel(filename))
+        setWindowTitle(std::string{WindowTitle} + " - drop an OBJ or FBX file here");
 
     redraw();
+}
+
+void ModelViewer::showError(const std::string& message) {
+    Error{} << message.c_str();
+    /* There may be no window yet, in which case the box has no parent */
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WindowTitle, message.c_str(), window());
 }
 
 bool ModelViewer::loadModel(const std::string& filename) {
@@ -277,11 +311,11 @@ bool ModelViewer::loadModel(const std::string& filename) {
     /* The OBJ loader repairs instead of refusing a file; keep what it had to
        drop so a partial model doesn't look like a complete one */
     ObjLoader::LoadStats objStats;
-    Containers::Optional<Trade::MeshData> meshData =
+    std::optional<Mesh> meshData =
         lowercaseExtension(filename) == ".fbx" ?
             FbxLoader::loadFbx(filename, error) : ObjLoader::loadObj(filename, error, &objStats);
     if(!meshData) {
-        Debug{} << error.c_str();
+        showError(error);
         return false;
     }
 
@@ -289,8 +323,9 @@ bool ModelViewer::loadModel(const std::string& filename) {
        regardless of the units it was exported in. The loader refuses files
        without faces, so the mesh is guaranteed non-empty and positions[0] is a
        valid initial value. */
-    const Containers::StridedArrayView1D<const Vector3> positions =
-        meshData->attribute<Vector3>(Trade::MeshAttribute::Position);
+    const std::vector<Vec3>& meshPositions = meshData->positions;
+    const Containers::ArrayView<const Vector3> positions{
+        reinterpret_cast<const Vector3*>(meshPositions.data()), meshPositions.size()};
     Vector3 min = positions[0], max = positions[0];
     for(std::size_t i = 1; i != positions.size(); ++i) {
         min = Math::min(min, positions[i]);
@@ -309,8 +344,8 @@ bool ModelViewer::loadModel(const std::string& filename) {
         bool found = false;
         for(std::size_t i = 0; i != positions.size(); ++i) {
             if(!isFinite(positions[i])) continue;
-            min = found ? Math::min(min, positions[i]) : positions[i];
-            max = found ? Math::max(max, positions[i]) : positions[i];
+            min = found ? Vector3{Math::min(min, positions[i])} : positions[i];
+            max = found ? Vector3{Math::max(max, positions[i])} : positions[i];
             found = true;
         }
         center = found ? Vector3{(min + max)*0.5f} : Vector3{0.0f};
@@ -325,24 +360,36 @@ bool ModelViewer::loadModel(const std::string& filename) {
     const Matrix4 model = Matrix4::scaling(Vector3{radius > 0.0f ? 1.0f/radius : 1.0f})*
         Matrix4::translation(-center);
 
-    /* Upload to the GPU; compile() creates the vertex/index buffers and binds
-       each attribute to the location the Phong shader declares for it (Magnum's
-       fixed convention: Position = 0, TextureCoordinates = 1, Normal = 5). A
-       local instance is used so that a failure here leaves the old model
-       intact. */
-    GL::Mesh mesh = MeshTools::compile(*meshData);
+    /* Upload to the GPU, binding the attributes to the locations declared in
+       PhongShader.cpp. UVs stay on the CPU as no shader reads them yet. A local
+       instance is used so that a failure here leaves the old model intact. */
+    const auto upload = [](GL::Buffer::TargetHint target, const auto& data) {
+        GL::Buffer buffer{target};
+        /* The view converts the element count to bytes by itself */
+        buffer.setData(Containers::ArrayView<const void>{data.data(), data.size()},
+            GL::BufferUsage::StaticDraw);
+        return buffer;
+    };
+    GL::Mesh mesh;
+    mesh.setCount(Int(meshData->indices.size()))
+        .addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->positions),
+            0, GL::Attribute<0, Vector3>{})
+        .addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->normals),
+            0, GL::Attribute<5, Vector3>{})
+        .setIndexBuffer(upload(GL::Buffer::TargetHint::ElementArray, meshData->indices),
+            0, GL::MeshIndexType::UnsignedInt);
 
     /* Report the index count, not a triangle count (3 indices per triangle) */
     Debug{} << "Loaded" << filename.c_str() << "with" << positions.size() << "vertices and"
-            << meshData->indexCount() << "indices, UVs:"
-            << (meshData->hasAttribute(Trade::MeshAttribute::TextureCoordinates) ? "yes" : "no");
+            << meshData->indices.size() << "indices, UVs:"
+            << (meshData->textureCoordinates.empty() ? "no" : "yes");
 
+    /* The title takes UTF-8, which is also what SDL gives us for dropped files */
+    std::string title = std::string{WindowTitle} + " - " + filename;
     /* The loader repairs instead of refusing a file, so say what it had to drop
        -- a partial model shouldn't look like a complete one */
-    if(objStats.invalidFaces || objStats.degenerateTriangles)
-        Warning{} << "Skipped" << objStats.invalidFaces << "faces with invalid indices and"
-                  << objStats.degenerateTriangles << "degenerate triangles in"
-                  << filename.c_str();
+    if(objStats.invalidFaces)
+        title += " (" + std::to_string(objStats.invalidFaces) + " broken faces skipped)";
 
     /* Only replace the previous model once everything succeeded -- that's what
        makes a failed drag & drop a no-op instead of clearing the view */
@@ -364,8 +411,7 @@ bool ModelViewer::loadModel(const std::string& filename) {
     _elevation = 20.0f;
     frameModel();
 
-    /* The title takes UTF-8, which is also what SDL gives us for dropped files */
-    setWindowTitle("Simple 3D Model Viewer - " + filename);
+    setWindowTitle(title);
     redraw();
     return true;
 }

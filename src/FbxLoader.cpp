@@ -1,21 +1,12 @@
 #include "FbxLoader.h"
 
-#include <cstring>
-#include <map>
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <string>
-#include <tuple>
-#include <utility>
 #include <vector>
 
 #include <ufbx.h>
-
-#include <Corrade/Containers/Array.h>
-#include <Corrade/Containers/ArrayView.h>
-
-#include <Magnum/Math/Functions.h>
-#include <Magnum/Math/Vector2.h>
-#include <Magnum/Math/Vector3.h>
-#include <Magnum/Trade/MeshData.h>
 
 /*
     Pipeline:
@@ -26,31 +17,33 @@
        several nodes is emitted once per instance with that node's transform
        baked in,
     3. flatten every mesh into shared position/normal/UV/index arrays, welding
-       corners that agree on all three attributes,
-    4. pack everything into a Trade::MeshData, the same way ObjLoader does.
+       corners that agree on all three attributes.
 
     FBX is a scene format, but this viewer draws a single mesh with a fixed
     material, so the scene is flattened instead of kept as a hierarchy.
     Materials, skinning and animation are ignored.
 */
 
-using namespace Magnum;
-
 namespace FbxLoader {
 
 namespace {
 
-Vector3 vector3(const ufbx_vec3& v) {
-    return Vector3{v.x, v.y, v.z};
+Vec3 vec3(const ufbx_vec3& v) {
+    return {v.x, v.y, v.z};
 }
 
-Vector2 vector2(const ufbx_vec2& v) {
-    return Vector2{v.x, v.y};
+Vec2 vec2(const ufbx_vec2& v) {
+    return {v.x, v.y};
 }
+
+/** @brief Value indices of one face corner, and the vertex they were merged into */
+struct Corner {
+    std::uint32_t position, normal, textureCoordinate, vertex;
+};
 
 }  // namespace
 
-Containers::Optional<Trade::MeshData> loadFbx(const std::string& filename, std::string& error) {
+std::optional<Mesh> loadFbx(const std::string& filename, std::string& error) {
     ufbx_load_opts options{};
     /* Y-up right-handed, like the OBJ path and the viewer's camera expect --
        without this a Z-up FBX arrives lying on its side. Missing normals are
@@ -65,11 +58,14 @@ Containers::Optional<Trade::MeshData> loadFbx(const std::string& filename, std::
         return {};
     }
 
-    std::vector<Vector3> positions;
-    std::vector<Vector3> normals;
-    std::vector<Vector2> textureCoordinates;
-    std::vector<UnsignedInt> indices;
+    Mesh out;
     bool hasTextureCoordinates = false;
+
+    /* Kept across meshes so their capacity is reused */
+    std::vector<Corner> unique;
+    std::vector<std::uint32_t> slots;
+    std::vector<std::uint32_t> faceVertexToVertex;
+    std::vector<std::uint32_t> triangles;
 
     /* Nodes, not meshes: a mesh instanced by several nodes is emitted once per
        instance, each with that node's transform baked in. */
@@ -78,125 +74,95 @@ Containers::Optional<Trade::MeshData> loadFbx(const std::string& filename, std::
         const ufbx_mesh* mesh = node->mesh;
         if(!mesh || !mesh->num_indices) continue;
 
+        /* Normals need the inverse transpose: with a different scale per axis,
+           transforming them like the surface tilts them off it */
+        const ufbx_matrix normalToWorld = ufbx_matrix_for_normals(&node->geometry_to_world);
+
         /* Weld corners that agree on position, normal and UV. ufbx gives each
            attribute its own value index, so those three make a stable key --
-           the same trick the OBJ loader uses with its parsed indices. */
-        std::map<std::tuple<UnsignedInt, UnsignedInt, UnsignedInt>, UnsignedInt> unique;
-        std::vector<UnsignedInt> faceVertexToVertex(mesh->num_indices);
+           merged through the same open-addressing table ObjLoader uses, see
+           there for how it works. */
+        std::size_t tableSize = 16;
+        while(tableSize <= mesh->num_indices) tableSize <<= 1;
+        slots.assign(tableSize, 0); /* 0 = empty, else index into unique + 1 */
+        const std::size_t slotMask = tableSize - 1;
+        unique.clear();
+        faceVertexToVertex.resize(mesh->num_indices);
         for(std::size_t i = 0; i != mesh->num_indices; ++i) {
-            const std::tuple<UnsignedInt, UnsignedInt, UnsignedInt> key{
+            Corner corner{
                 mesh->vertex_position.indices.data[i],
                 mesh->vertex_normal.exists ? mesh->vertex_normal.indices.data[i] : 0u,
-                mesh->vertex_uv.exists ? mesh->vertex_uv.indices.data[i] : 0u};
-            auto found = unique.find(key);
-            if(found == unique.end()) {
-                found = unique.emplace(key, UnsignedInt(positions.size())).first;
+                mesh->vertex_uv.exists ? mesh->vertex_uv.indices.data[i] : 0u,
+                0u};
+            std::uint64_t hash =
+                std::uint64_t(corner.position)*0x9E3779B185EBCA87ull ^
+                std::uint64_t(corner.normal)*0xC2B2AE3D27D4EB4Full ^
+                std::uint64_t(corner.textureCoordinate)*0x165667B19E3779F9ull;
+            hash ^= hash >> 31;
 
-                /* Bake the node transform, so every mesh ends up in one space */
-                positions.push_back(vector3(ufbx_transform_position(&node->geometry_to_world,
-                    ufbx_get_vertex_vec3(&mesh->vertex_position, i))));
-
-                /* generate_missing_normals guarantees normals exist; the
-                   fallback just keeps a malformed file from crashing */
-                const Vector3 normal = mesh->vertex_normal.exists ?
-                    vector3(ufbx_transform_direction(&node->geometry_to_world,
-                        ufbx_get_vertex_vec3(&mesh->vertex_normal, i))) : Vector3::zAxis();
-                const Float length = normal.length();
-                normals.push_back(length > 0.0f ? normal/length : Vector3::zAxis());
-
-                /* Only UV channel 0 is read. Meshes without UVs get zeros, and
-                   the attribute is emitted if any mesh has them at all. FBX
-                   stores V top-down while the OBJ loader passes it through
-                   unchanged, so the two formats' UVs are mirrored relative to
-                   each other -- it only matters once textures are used. */
-                if(mesh->vertex_uv.exists) {
-                    hasTextureCoordinates = true;
-                    textureCoordinates.push_back(vector2(ufbx_get_vertex_vec2(&mesh->vertex_uv, i)));
-                } else {
-                    textureCoordinates.push_back(Vector2{0.0f});
+            std::size_t slot = std::size_t(hash) & slotMask;
+            bool found = false;
+            while(const std::uint32_t entry = slots[slot]) {
+                const Corner& candidate = unique[entry - 1];
+                if(candidate.position == corner.position &&
+                   candidate.normal == corner.normal &&
+                   candidate.textureCoordinate == corner.textureCoordinate) {
+                    faceVertexToVertex[i] = candidate.vertex;
+                    found = true;
+                    break;
                 }
+                slot = (slot + 1) & slotMask;
             }
+            if(found) continue;
 
-            faceVertexToVertex[i] = found->second;
+            corner.vertex = std::uint32_t(out.positions.size());
+            unique.push_back(corner);
+            slots[slot] = std::uint32_t(unique.size());
+            faceVertexToVertex[i] = corner.vertex;
+
+            /* Bake the node transform, so every mesh ends up in one space */
+            out.positions.push_back(vec3(ufbx_transform_position(&node->geometry_to_world,
+                ufbx_get_vertex_vec3(&mesh->vertex_position, i))));
+
+            /* generate_missing_normals guarantees normals exist; the fallback
+               just keeps a malformed file from crashing */
+            out.normals.push_back(normalizedOrZ(mesh->vertex_normal.exists ?
+                vec3(ufbx_transform_direction(&normalToWorld,
+                    ufbx_get_vertex_vec3(&mesh->vertex_normal, i))) : Vec3{}));
+
+            /* Only UV channel 0 is read. Meshes without UVs get zeros, and they
+               are kept if any mesh has them at all. FBX stores V top-down while
+               the OBJ loader passes it through unchanged, so the two formats'
+               UVs are mirrored relative to each other -- it only matters once
+               textures are used. */
+            if(mesh->vertex_uv.exists) hasTextureCoordinates = true;
+            out.textureCoordinates.push_back(mesh->vertex_uv.exists ?
+                vec2(ufbx_get_vertex_vec2(&mesh->vertex_uv, i)) : Vec2{});
         }
 
         /* Triangulate; ufbx splits quads along the shorter diagonal and copes
            with concave polygons, unlike a naive fan. It writes absolute
            face-vertex indices for this mesh, which the table above maps to the
            merged vertex list. */
-        std::vector<uint32_t> triangles(Math::max<std::size_t>(mesh->max_face_triangles*3, 3));
+        triangles.resize(std::max<std::size_t>(mesh->max_face_triangles*3, 3));
         for(std::size_t f = 0; f != mesh->faces.count; ++f) {
-            const uint32_t triangleCount = ufbx_triangulate_face(
+            const std::uint32_t triangleCount = ufbx_triangulate_face(
                 triangles.data(), triangles.size(), mesh, mesh->faces.data[f]);
             for(std::size_t t = 0; t != std::size_t(triangleCount)*3; ++t)
-                indices.push_back(faceVertexToVertex[triangles[t]]);
+                out.indices.push_back(faceVertexToVertex[triangles[t]]);
         }
-    }
-
-    if(indices.empty()) {
-        ufbx_free_scene(scene);
-        error = "No meshes found in " + filename;
-        return {};
     }
 
     /* Nothing below reads from the ufbx scene anymore */
     ufbx_free_scene(scene);
 
-    /* Pack the attributes into a single vertex buffer exactly like ObjLoader
-       does: positions first, then normals, then optionally texture coordinates.
-       MeshData takes ownership of the buffers and stores the attributes
-       relative to them, so nothing dangles once the vectors above go away. */
-    const std::size_t vertexCount = positions.size();
-    const std::size_t positionByteCount = vertexCount*sizeof(Vector3);
-    const std::size_t normalByteCount = vertexCount*sizeof(Vector3);
-    const std::size_t textureCoordinateByteCount =
-        hasTextureCoordinates ? vertexCount*sizeof(Vector2) : 0;
-    Containers::Array<char> vertexData{
-        positionByteCount + normalByteCount + textureCoordinateByteCount};
-    const Containers::ArrayView<Vector3> vertexPositions{
-        reinterpret_cast<Vector3*>(vertexData.data()), vertexCount};
-    const Containers::ArrayView<Vector3> vertexNormalsView{
-        reinterpret_cast<Vector3*>(vertexData.data() + positionByteCount), vertexCount};
-    for(std::size_t i = 0; i != vertexCount; ++i) {
-        vertexPositions[i] = positions[i];
-        vertexNormalsView[i] = normals[i];
-    }
-    if(hasTextureCoordinates) {
-        const Containers::ArrayView<Vector2> uvView{
-            reinterpret_cast<Vector2*>(vertexData.data() + positionByteCount + normalByteCount),
-            vertexCount};
-        for(std::size_t i = 0; i != vertexCount; ++i)
-            uvView[i] = textureCoordinates[i];
+    if(out.indices.empty()) {
+        error = "No meshes found in " + filename;
+        return {};
     }
 
-    Containers::Array<char> indexData{indices.size()*sizeof(UnsignedInt)};
-    std::memcpy(indexData.data(), indices.data(), indexData.size());
-    const Containers::ArrayView<const UnsignedInt> indexView{
-        reinterpret_cast<const UnsignedInt*>(indexData.data()), indices.size()};
-
-    const Trade::MeshAttributeData positionAttribute{Trade::MeshAttribute::Position,
-        Containers::ArrayView<const Vector3>{vertexPositions}};
-    const Trade::MeshAttributeData normalAttribute{Trade::MeshAttribute::Normal,
-        Containers::ArrayView<const Vector3>{vertexNormalsView}};
-
-    if(hasTextureCoordinates) {
-        const Containers::ArrayView<const Vector2> textureCoordinateView{
-            reinterpret_cast<const Vector2*>(vertexData.data() + positionByteCount + normalByteCount),
-            vertexCount};
-        return Trade::MeshData{MeshPrimitive::Triangles,
-            std::move(indexData),
-            Trade::MeshIndexData{indexView},
-            std::move(vertexData),
-            {positionAttribute, normalAttribute,
-             Trade::MeshAttributeData{Trade::MeshAttribute::TextureCoordinates,
-                 textureCoordinateView}}};
-    }
-
-    return Trade::MeshData{MeshPrimitive::Triangles,
-        std::move(indexData),
-        Trade::MeshIndexData{indexView},
-        std::move(vertexData),
-        {positionAttribute, normalAttribute}};
+    if(!hasTextureCoordinates) out.textureCoordinates.clear();
+    return out;
 }
 
 }  // namespace FbxLoader

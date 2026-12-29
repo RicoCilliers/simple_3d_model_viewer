@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #ifdef _WIN32
@@ -26,8 +27,6 @@
     #include <windows.h>
     #include <psapi.h>
 #endif
-
-using namespace Magnum;
 
 namespace {
 
@@ -42,21 +41,23 @@ std::uint64_t fnv1a(const void* data, std::size_t size,
     return hash;
 }
 
-/** Covers every attribute in its declared order plus the index buffer, so it
-    catches reordered vertices as well as changed values */
-std::uint64_t hashMesh(const Trade::MeshData& mesh) {
+/** Covers every attribute in a fixed order plus the index buffer, so it catches
+    reordered vertices as well as changed values. The number hashed in front of
+    each attribute only identifies it; the values are historical, and changing
+    them would invalidate every hash recorded in tools/README.md. */
+std::uint64_t hashMesh(const Mesh& mesh) {
     std::uint64_t hash = 1469598103934665603ull;
 
-    for(std::size_t i = 0; i != mesh.attributeCount(); ++i) {
-        const Trade::MeshAttributeData attribute = mesh.attributeData(UnsignedInt(i));
-        const Containers::StridedArrayView1D<const void> view = attribute.data();
-        const std::uint64_t name = std::uint64_t(attribute.name());
+    const auto attribute = [&hash](std::uint64_t name, const auto& values) {
+        if(values.empty()) return;
         hash = fnv1a(&name, sizeof(name), hash);
-        hash = fnv1a(view.data(), view.size()*std::size_t(view.stride()), hash);
-    }
+        hash = fnv1a(values.data(), values.size()*sizeof(values[0]), hash);
+    };
+    attribute(1, mesh.positions);
+    attribute(4, mesh.normals);
+    attribute(5, mesh.textureCoordinates);
 
-    const Containers::ArrayView<const char> indices = mesh.indexData();
-    return fnv1a(indices.data(), indices.size(), hash);
+    return fnv1a(mesh.indices.data(), mesh.indices.size()*sizeof(mesh.indices[0]), hash);
 }
 
 /** Peak resident set of the process, or @cpp 0 @ce where that isn't available */
@@ -90,13 +91,13 @@ int main(int argc, char** argv) {
 
     std::string error;
     double bestMs = 1e30;
-    UnsignedInt vertexCount = 0, indexCount = 0;
+    std::size_t vertexCount = 0, indexCount = 0;
     std::uint64_t hash = 0;
     std::uint64_t previousHash = 0;
 
     for(int i = 0; i != iterations; ++i) {
         const auto start = std::chrono::steady_clock::now();
-        Containers::Optional<Trade::MeshData> mesh = ObjLoader::loadObj(path, error);
+        const std::optional<Mesh> mesh = ObjLoader::loadObj(path, error);
         const auto end = std::chrono::steady_clock::now();
 
         if(!mesh) {
@@ -112,8 +113,8 @@ int main(int argc, char** argv) {
         if(i && hash != previousHash)
             std::printf("WARNING: load %d produced a different mesh\n", i);
         previousHash = hash;
-        vertexCount = mesh->vertexCount();
-        indexCount = mesh->indexCount();
+        vertexCount = mesh->positions.size();
+        indexCount = mesh->indices.size();
     }
 
     std::printf("%-24s %7.1f MB %9.1f ms %8.1f MB/s  v=%-8u i=%-8u  %016llx",

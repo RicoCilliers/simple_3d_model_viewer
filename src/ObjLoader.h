@@ -8,12 +8,11 @@
     see http://doc.magnum.graphics/magnum/classMagnum_1_1Trade_1_1ObjImporter.html
 */
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
-#include <Corrade/Containers/Optional.h>
-
-#include <Magnum/Magnum.h>
-#include <Magnum/Trade/MeshData.h>
+#include "Mesh.h"
 
 namespace ObjLoader {
 
@@ -27,39 +26,36 @@ namespace ObjLoader {
  */
 struct LoadStats {
     /** Faces dropped because an index pointed outside the v/vt/vn lists */
-    Magnum::UnsignedInt invalidFaces = 0;
+    std::uint32_t invalidFaces = 0;
     /** Triangles dropped because they used the same position twice */
-    Magnum::UnsignedInt degenerateTriangles = 0;
+    std::uint32_t degenerateTriangles = 0;
 };
 
 /** @brief Load a Wavefront OBJ file
  *
  * Reads vertex positions, normals and 2D texture coordinates from @p filename
- * and returns them as an indexed triangle @ref Magnum::Trade::MeshData with
- * @ref Magnum::Trade::MeshAttribute::Position and
- * @ref Magnum::Trade::MeshAttribute::Normal attributes, plus
- * @ref Magnum::Trade::MeshAttribute::TextureCoordinates if the file has any.
- * Faces with more than three vertices (quads etc.) are triangulated using a
- * triangle fan. If the file has no normals, smooth ones are generated.
+ * and returns them as an indexed triangle @ref Mesh, with texture coordinates
+ * only if the file has any. Faces with more than three vertices (quads etc.) are
+ * triangulated using a triangle fan. Faces without normals get smooth ones
+ * generated, and in a file where only some faces have UVs the others get zeros.
  *
  * Parsing is deliberately lenient -- there are no geometry checks while the
  * file is read, and a broken face is dropped rather than failing the load. UV
- * and normal indices are ignored when the file defines no vt/vn list at all,
- * and if the file has no normals, smooth ones are generated. See @ref LoadStats
- * for what a caller can report back.
+ * and normal indices are ignored when the file defines no vt/vn list at all. See
+ * @ref LoadStats for what a caller can report back.
  *
  * Materials, smoothing groups and multiple objects are ignored, all objects are
  * merged into a single mesh.
  *
- * @param filename  file to read
+ * @param filename  file to read, in UTF-8
  * @param error     filled with a message when the load fails
  * @param stats     if not @cpp nullptr @ce, receives what had to be dropped
  *
- * Returns @ref Corrade::Containers::NullOpt and fills @p error if the file
+ * Returns @ref std::nullopt and fills @p error if the file
  * cannot be opened, or if it holds no face that could be used.
  */
-Corrade::Containers::Optional<Magnum::Trade::MeshData> loadObj(const std::string& filename,
-    std::string& error, LoadStats* stats = nullptr);
+std::optional<Mesh> loadObj(const std::string& filename, std::string& error,
+    LoadStats* stats = nullptr);
 
 }  // namespace ObjLoader
 

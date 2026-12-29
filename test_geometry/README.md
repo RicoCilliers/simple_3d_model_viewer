@@ -12,9 +12,14 @@ needed to build the viewer -- it just needs *some* model to display.
 | `suzanne_yup.fbx` | The same mesh as binary FBX with Y-up axes |
 | `suzanne_zup.fbx` | The same mesh with Z-up axes, to exercise the up-axis conversion |
 | `two_objects.fbx` | Two Suzannes, the second offset/rotated/half-scaled, to exercise node baking and merging |
-| `make_fbx_samples.py` | Blender script that regenerates the three FBX files from `model.obj` |
+| `make_fbx_samples.py` | Blender script that regenerates the three FBX files above from `model.obj` |
+| `mixed_attributes.obj` | Three cubes with UVs and normals, only normals, and neither; hand-made |
+| `uneven_scale.fbx` | An octahedron scaled differently on each axis, to exercise normals; hand-made ASCII FBX |
 
-The FBX files are binary -- Blender's exporter cannot write ASCII FBX.
+`tests/test_loaders.cpp` loads all of them. When fixing a loader bug, add the
+smallest file that shows it here and to that test.
+
+The Suzanne FBX files are binary -- Blender's exporter cannot write ASCII FBX.
 
 ## Benchmark meshes (generated, not tracked)
 

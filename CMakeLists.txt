@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.21)
 
+# Static libraries and a static C++ runtime, so the viewer is a single executable
+# that runs without installing anything. The two settings have to match, and the
+# vcpkg toolchain reads the triplet in project(), so it has to be set before.
+if(CMAKE_HOST_WIN32)
+    set(VCPKG_TARGET_TRIPLET x64-windows-static CACHE STRING "vcpkg triplet to link against")
+endif()
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 project(simple_3d_model_viewer
     DESCRIPTION "Minimal OBJ/FBX model viewer built with Corrade + Magnum"
     LANGUAGES C CXX)
@@ -12,11 +20,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Corrade and Magnum are expected to come from vcpkg (C:/dev/vcpkg), so configure
 # with e.g.
 #
+#   vcpkg install magnum[core,gl,sdl2application] --triplet x64-windows-static
 #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
 #       -DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake
 #
 find_package(Corrade REQUIRED Utility)
-find_package(Magnum REQUIRED GL MeshTools Sdl2Application Trade)
+find_package(Magnum REQUIRED GL Sdl2Application)
 
 # ufbx is vendored as a single C file (third_party/ufbx, MIT or public domain),
 # so FBX support costs neither a vcpkg package nor an extra DLL
@@ -39,7 +48,8 @@ endif()
 add_library(fast_float INTERFACE)
 target_include_directories(fast_float INTERFACE third_party/fast_float)
 
-add_executable(model_viewer
+# The viewer is a windowed application, otherwise a console opens next to it
+add_executable(model_viewer WIN32
     src/main.cpp
     src/FbxLoader.cpp
     src/ObjLoader.cpp
@@ -61,25 +71,23 @@ if(WIN32)
     set_source_files_properties(resources/viewer.rc PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/viewer.ico")
 endif()
+# A windowed application starts in WinMain() by default, Magnum defines main()
+if(MSVC)
+    target_link_options(model_viewer PRIVATE /ENTRY:mainCRTStartup)
+endif()
+
+# Makes file names UTF-8 everywhere: in argv, std::ifstream and std::filesystem.
+# Needs Windows 10 1903, older versions ignore it.
+if(WIN32)
+    target_sources(model_viewer PRIVATE resources/utf8.manifest)
+endif()
 
 target_link_libraries(model_viewer PRIVATE
     Corrade::Utility
     Magnum::GL
-    Magnum::MeshTools
     Magnum::Sdl2Application
-    Magnum::Trade
     fast_float
     ufbx)
-
-# The shared libraries of everything the executable links against (SDL2, Magnum,
-# Corrade, ...) are copied next to the executable so it can be run straight from
-# the build directory. vcpkg usually does that on its own, this is just a safety
-# net.
-add_custom_command(TARGET model_viewer POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_RUNTIME_DLLS:model_viewer>
-        $<TARGET_FILE_DIR:model_viewer>
-    COMMAND_EXPAND_LISTS)
 
 # Benchmark for the OBJ loader, see tools/README.md. It loads a file a few
 # times, reports timings and peak memory, and prints a hash over the resulting
@@ -89,7 +97,18 @@ add_executable(obj_loader_bench
     src/ObjLoader.cpp)
 # The benchmark lives in tools/ while the loader header lives in src/
 target_include_directories(obj_loader_bench PRIVATE src)
-target_link_libraries(obj_loader_bench PRIVATE
-    Corrade::Utility
-    Magnum::Trade
-    fast_float)
+target_link_libraries(obj_loader_bench PRIVATE fast_float)
+
+# Loads the small files in test_geometry/ and checks the result; run with ctest
+enable_testing()
+add_executable(loader_tests
+    tests/test_loaders.cpp
+    src/FbxLoader.cpp
+    src/ObjLoader.cpp)
+target_include_directories(loader_tests PRIVATE src)
+target_link_libraries(loader_tests PRIVATE fast_float ufbx)
+if(WIN32)
+    target_sources(loader_tests PRIVATE resources/utf8.manifest)
+endif()
+add_test(NAME loader_tests
+    COMMAND loader_tests ${CMAKE_CURRENT_SOURCE_DIR}/test_geometry)
