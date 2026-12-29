@@ -9,6 +9,7 @@
 */
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -46,15 +47,24 @@ inline Vec3 normalizedOrZ(const Vec3& a) {
     return l > 0.0f ? a/l : Vec3{0.0f, 0.0f, 1.0f};
 }
 
-/** @brief Indexed triangle mesh */
+/** @brief Triangle mesh */
 struct Mesh {
     std::vector<Vec3> positions;
-    /** As many as there are positions */
+    /** Either empty or as many as there are positions. A vertex with a zero
+        normal, or a mesh without any, is drawn flat-shaded: the fragment shader
+        works the normal out from the triangle, so a loader doesn't have to
+        store one per corner. */
     std::vector<Vec3> normals;
     /** Either empty or as many as there are positions */
     std::vector<Vec2> textureCoordinates;
-    /** Three per triangle */
+    /** Three per triangle. Empty if every three positions are a triangle. */
     std::vector<std::uint32_t> indices;
+    /** Whether Z points up in the file instead of Y */
+    bool zUp = false;
+
+    std::size_t triangleCount() const {
+        return (indices.empty() ? positions.size() : indices.size())/3;
+    }
 };
 
 #endif

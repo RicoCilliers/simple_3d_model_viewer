@@ -1,9 +1,9 @@
 # Simple 3D model viewer
 
-A minimal C++ OpenGL viewer that displays a single `.obj` or `.fbx` file in a
-window. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum.graphics)
-(installed via [vcpkg](https://vcpkg.io)), SDL2, and a vendored
-[ufbx](https://github.com/ufbx/ufbx) for FBX.
+A minimal C++ OpenGL viewer that displays a single model file in a window. It
+reads OBJ, FBX, glTF (`.glb` and `.gltf`) and STL. Built with [Corrade](https://corrade.graphics) + [Magnum](https://magnum.graphics)
+(installed via [vcpkg](https://vcpkg.io)), SDL2, and a few
+vendored single-purpose libraries for the file formats.
 
 ![the viewer showing test_geometry/model.obj](docs/screenshot.png)
 
@@ -19,6 +19,7 @@ Navigation follows Blender's default keymap:
 | mouse wheel               | zoom, 1.2x per notch     |
 | drag & drop               | load / replace the model |
 | `numpad .` / `Home`       | frame the model          |
+| `U`                       | switch between Y and Z up |
 | `Esc`                     | quit                     |
 
 ## Dependencies
@@ -30,6 +31,8 @@ Navigation follows Blender's default keymap:
 | [SDL2](https://www.libsdl.org) | 2.32.10 | zlib | vcpkg | window, OpenGL context, input, file drops |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | vendored | FBX reading, compiled straight into the executable |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | vendored | correctly rounded string-to-float conversion |
+| [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15+ | MIT | vendored | glTF parsing |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | vendored | decompressing glTF buffers |
 | OpenGL | system `opengl32` | -- | system | rendering |
 
 The three vcpkg packages (pin `C:/dev/vcpkg`, `x64-windows-static` triplet) are the
@@ -82,7 +85,7 @@ ctest --test-dir build --output-on-failure
 
 With no arguments the viewer opens empty and waits for a file to be dropped into
 it -- unless it is started from the project root, where it loads
-`test_geometry/model.obj`. Any OBJ or FBX (binary or ASCII) file can be
+`test_geometry/model.obj`. Any model file can be
 passed as the first argument instead:
 
 ```bat
@@ -92,7 +95,7 @@ build\model_viewer.exe D:\models\thing.fbx
 ```
 
 If the file is missing or can't be parsed a message box says why, and the window
-stays open and waits -- drag an `.obj` or `.fbx` file from Explorer onto it to load
+stays open and waits -- drag a model file from Explorer onto it to load
 it. Dropping another file replaces the current model and re-frames it; a file
 that fails to load leaves the current model untouched. The window title shows
 the loaded file, and how many broken faces had to be skipped if there were any.
@@ -101,17 +104,17 @@ File names can contain any character. That relies on `resources/utf8.manifest`,
 which needs Windows 10 version 1903 or newer.
 
 `test_geometry/` holds the sample models used for testing and benchmarking -- a
-few OBJ and FBX files, and a set of generated meshes for the loader benchmark
+few small files of every format, and a set of generated meshes for the loader benchmark
 that are gitignored -- see `test_geometry/README.md`.
 
 ## Benchmarking
 
-`obj_loader_bench` builds with the project and measures the OBJ loader: it loads
-a file a few times and prints the fastest run, the throughput, the mesh it
+`obj_loader_bench` builds with the project and measures the loaders: it loads a file
+of any format a few times and prints the fastest run, the throughput, the mesh it
 produced, a hash over its vertex and index bytes, and the process peak memory.
 
 ```bat
-python tools\make_bench_obj.py                              :: ~190 MB into test_geometry\ (ignored)
+python tools\make_bench_obj.py                              :: ~340 MB into test_geometry\ (ignored)
 blender --background --python tools\make_bench_blend.py     :: optional, one real export
 build\obj_loader_bench.exe test_geometry\grid_1m_quads.obj 1
 ```
@@ -138,6 +141,8 @@ and keeps the recorded numbers.
   location 0 (position) and 5 (normal).
 * `src/Mesh.h` -- the mesh type both loaders return, and the few vector operations
   they need. It uses no library types, so the loaders don't depend on Magnum.
+* `src/ModelLoader.{h,cpp}` -- picks the loader, by signature for binary FBX and GLB
+  and by extension for the rest.
 * `src/ObjLoader.{h,cpp}` -- a small self-contained Wavefront OBJ loader. Lines
   arrive through a 1 MB buffer and are scanned with pointers and `memcmp` keyword
   matching instead of `std::getline`/`std::istringstream`/`std::stoi`, floats are
@@ -170,6 +175,17 @@ and keeps the recorded numbers.
   none; polygons are triangulated with ufbx's helper, which also handles quads
   and concave faces. Materials, skinning and animation are ignored, and FBX UVs
   are passed through unchanged (their V axis runs top-down, unlike OBJ's).
+* `src/GltfLoader.{h,cpp}` -- glTF 2.0 through the vendored cgltf. Like the FBX
+  loader it bakes the node transforms of the default scene and merges everything
+  into one mesh; skinned models show in their rest pose. Files compressed with
+  meshoptimizer load, ones that require Draco or GPU instancing are refused with a
+  message.
+* `src/StlLoader.{h,cpp}` -- binary and ASCII STL. The file is told apart by its
+  exact size, as binary files may start with `solid` too. STL doesn't say which
+  way is up, Z is assumed; `U` switches it for any model.
+* Flat shading -- a vertex without a normal gets one in the fragment shader, from
+  the screen-space derivatives of the position. STL and glTF files without normals
+  use it, so they need neither duplicated vertices nor stored normals.
 * `resources/` -- the application icon. `icon-source.png` is the artwork;
   `viewer.ico` (compiled into the executable by `viewer.rc`, which is what
   Explorer and shortcuts show) and `src/WindowIconData.{h,cpp}` (the same

@@ -8,13 +8,14 @@
     Usage: loader_tests <test_geometry directory>
 */
 
-#include "FbxLoader.h"
-#include "ObjLoader.h"
+#include "ModelLoader.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 
@@ -30,7 +31,8 @@ void check(bool condition, const std::string& name, const char* what) {
 
 /** What has to hold for every mesh, no matter which file it came from */
 void checkMesh(const Mesh& mesh, const std::string& name) {
-    check(mesh.normals.size() == mesh.positions.size(), name, "one normal per vertex");
+    check(mesh.normals.empty() || mesh.normals.size() == mesh.positions.size(), name,
+        "one normal per vertex");
     check(mesh.textureCoordinates.empty() ||
           mesh.textureCoordinates.size() == mesh.positions.size(), name, "one UV per vertex");
 
@@ -39,14 +41,16 @@ void checkMesh(const Mesh& mesh, const std::string& name) {
         if(index >= mesh.positions.size()) indicesInRange = false;
     check(indicesInRange, name, "indices in range");
 
+    /* Zero has the vertex drawn flat-shaded */
     bool unitNormals = true;
     for(const Vec3& normal: mesh.normals)
-        if(!(std::abs(length(normal) - 1.0f) < 0.01f)) unitNormals = false;
+        if(length(normal) != 0.0f && !(std::abs(length(normal) - 1.0f) < 0.01f)) unitNormals = false;
     check(unitNormals, name, "normals of unit length");
 }
 
-/** Whether the normal of every corner is perpendicular to its triangle, which
-    holds for flat-shaded meshes only */
+/** Whether the normal of every corner that has one is perpendicular to its
+    triangle, which holds for flat-shaded meshes only. Mirrored instances have
+    the triangle running the other way around, so the sign doesn't matter. */
 bool normalsMatchFaces(const Mesh& mesh) {
     for(std::size_t i = 0; i != mesh.indices.size(); i += 3) {
         const Vec3& a = mesh.positions[mesh.indices[i]];
@@ -54,35 +58,69 @@ bool normalsMatchFaces(const Mesh& mesh) {
                                               mesh.positions[mesh.indices[i + 2]] - a));
         for(std::size_t j = 0; j != 3; ++j) {
             const Vec3& normal = mesh.normals[mesh.indices[i + j]];
-            if(face.x*normal.x + face.y*normal.y + face.z*normal.z < 0.999f) return false;
+            const float cosine = face.x*normal.x + face.y*normal.y + face.z*normal.z;
+            if(length(normal) != 0.0f && std::abs(cosine) < 0.999f) return false;
         }
     }
     return true;
 }
 
-std::optional<Mesh> load(const std::string& path, std::string& error,
-                         ObjLoader::LoadStats* stats = nullptr) {
-    const bool fbx = path.size() > 4 && path.compare(path.size() - 4, 4, ".fbx") == 0;
-    return fbx ? FbxLoader::loadFbx(path, error) : ObjLoader::loadObj(path, error, stats);
-}
-
 /** Loads @p path, which has to work and give @p triangles triangles */
 std::optional<Mesh> expectMesh(const std::string& path, std::size_t triangles) {
     std::string error;
-    ObjLoader::LoadStats stats;
-    std::optional<Mesh> mesh = load(path, error, &stats);
+    std::uint32_t invalidFaces;
+    std::optional<Mesh> mesh = ModelLoader::loadModel(path, error, invalidFaces);
     check(bool(mesh), path, error.c_str());
     if(!mesh) return {};
 
     checkMesh(*mesh, path);
-    check(mesh->indices.size() == triangles*3, path, "expected number of triangles");
-    check(stats.invalidFaces == 0, path, "no face dropped");
+    check(mesh->triangleCount() == triangles, path, "expected number of triangles");
+    check(invalidFaces == 0, path, "no face dropped");
     return mesh;
 }
 
-void expectError(const std::string& path) {
+/** Loads @p path, which has to fail with a message containing @p expected */
+void expectError(const std::string& path, const char* expected) {
     std::string error;
-    check(!load(path, error) && !error.empty(), path, "fails with a message");
+    std::uint32_t invalidFaces;
+    check(!ModelLoader::loadModel(path, error, invalidFaces), path, "fails");
+    check(error.find(expected) != std::string::npos, path, "explains what is wrong");
+}
+
+/** Loads cut off and altered copies of @p path. Anything goes but a crash, a hang
+    or an invalid mesh. */
+void damage(const std::filesystem::path& path, const std::filesystem::path& temporary) {
+    std::ifstream file{path, std::ios::binary};
+    const std::string original{std::istreambuf_iterator<char>{file}, {}};
+    const std::filesystem::path copy =
+        temporary/("loader_tests_damaged" + path.extension().u8string());
+
+    const auto tryLoading = [&](const std::string& data) {
+        std::ofstream{copy, std::ios::binary}.write(data.data(), std::streamsize(data.size()));
+        std::string error;
+        std::uint32_t invalidFaces;
+        if(const std::optional<Mesh> mesh = ModelLoader::loadModel(copy.u8string(), error, invalidFaces)) {
+            bool indicesInRange = true;
+            for(const std::uint32_t index: mesh->indices)
+                if(index >= mesh->positions.size()) indicesInRange = false;
+            check(indicesInRange && mesh->triangleCount(), path.u8string(),
+                "a damaged copy gives a valid mesh or none");
+        } else check(!error.empty(), path.u8string(), "a damaged copy fails with a message");
+    };
+
+    for(std::size_t i = 0; i != 40; ++i)
+        tryLoading(original.substr(0, original.size()*i/40));
+    /* Not random, so a failure can be reproduced */
+    std::uint32_t random = 1;
+    const auto next = [&random] { return (random = random*1664525u + 1013904223u) >> 8; };
+    for(std::size_t i = 0; i != 200; ++i) {
+        std::string data = original;
+        for(std::size_t j = 0; j != 1 + i % 4; ++j) data[next() % data.size()] = char(next());
+        tryLoading(data);
+    }
+
+    std::error_code errorCode;
+    std::filesystem::remove(copy, errorCode);
 }
 
 }
@@ -107,25 +145,60 @@ int main(int argc, char** argv) {
     if(const std::optional<Mesh> mesh = expectMesh(directory + "uneven_scale.fbx", 8))
         check(normalsMatchFaces(*mesh), "uneven_scale.fbx", "normals perpendicular to the faces");
 
+    /* Two cubes with uneven scale, one of them mirrored, one without normals, and
+       a strip and a fan next to lines that aren't drawn */
+    for(const char* const name: {"scene.glb", "scene.gltf"}) {
+        if(const std::optional<Mesh> mesh = expectMesh(directory + name, 3*12 + 3 + 2)) {
+            check(normalsMatchFaces(*mesh), name, "normals perpendicular to the faces");
+            check(!mesh->textureCoordinates.empty(), name, "keeps its UVs");
+        }
+    }
+    if(const std::optional<Mesh> mesh = expectMesh(directory + "meshopt_cube.glb", 12)) {
+        check(normalsMatchFaces(*mesh), "meshopt_cube.glb", "normals perpendicular to the faces");
+        check(!mesh->normals.empty(), "meshopt_cube.glb", "keeps its normals");
+    }
+
+    for(const char* const name: {"wedge_binary.stl", "wedge_ascii.stl", "wedge_solid_header.stl"}) {
+        if(const std::optional<Mesh> mesh = expectMesh(directory + name, 8)) {
+            check(mesh->zUp, name, "has Z pointing up");
+            check(mesh->positions[1].x == 2.0f && mesh->positions[1].y == 1.0f, name,
+                "expected coordinates");
+        }
+    }
+
     /* Paths outside of any single 8-bit code page. Copied here rather than
        stored under such a name, which not every archive tool survives. */
     const std::filesystem::path temporary = std::filesystem::temp_directory_path();
-    for(const char* const extension: {".obj", ".fbx"}) {
-        const std::string name = std::string("loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1") + extension;
-        const std::filesystem::path copy = temporary/std::filesystem::u8path(name);
+    const struct {
+        const char* file;
+        const char* copy;
+        std::size_t triangles;
+    } unicode[]{
+        {"model.obj", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.obj", 968},
+        {"suzanne_yup.fbx", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.fbx", 968},
+        {"scene.glb", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.glb", 41},
+        {"wedge_ascii.stl", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.stl", 8}
+    };
+    for(const auto& i: unicode) {
+        const std::filesystem::path copy = temporary/std::filesystem::u8path(i.copy);
         std::error_code errorCode;
-        std::filesystem::copy_file(std::filesystem::u8path(directory +
-            (extension[1] == 'o' ? "model.obj" : "suzanne_yup.fbx")), copy,
+        std::filesystem::copy_file(std::filesystem::u8path(directory + i.file), copy,
             std::filesystem::copy_options::overwrite_existing, errorCode);
-        check(!errorCode, name, "can be created");
-        expectMesh(copy.u8string(), 968);
+        check(!errorCode, i.copy, "can be created");
+        expectMesh(copy.u8string(), i.triangles);
         std::filesystem::remove(copy, errorCode);
     }
 
-    expectError(directory + "does_not_exist.obj");
-    expectError(directory + "does_not_exist.fbx");
-    /* Neither format */
-    expectError(directory + "README.md");
+    for(const char* const extension: {"obj", "fbx", "glb", "gltf", "stl"})
+        expectError(directory + "does_not_exist." + extension, "annot");
+    expectError(directory + "missing_bin.gltf", "not_there.bin is missing");
+    expectError(directory + "draco.gltf", "KHR_draco_mesh_compression");
+    /* No known format */
+    expectError(directory + "README.md", "No faces");
+
+    for(const char* const name: {"mixed_attributes.obj", "uneven_scale.fbx", "suzanne_yup.fbx",
+            "scene.glb", "meshopt_cube.glb", "wedge_binary.stl", "wedge_ascii.stl"})
+        damage(std::filesystem::u8path(directory + name), temporary);
 
     if(failures) std::printf("%d checks failed\n", failures);
     else std::printf("all loader tests passed\n");

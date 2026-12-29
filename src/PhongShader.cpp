@@ -62,7 +62,11 @@ out vec4 fragmentColor;
 void main() {
     fragmentColor = ambientColor;
 
-    vec3 normal = normalize(transformedNormal);
+    /* No normal means flat shading: the screen-space derivatives of the position
+       span the triangle, and their cross product always faces the camera */
+    vec3 normal = dot(transformedNormal, transformedNormal) > 0.0 ?
+        normalize(transformedNormal) :
+        normalize(cross(dFdx(cameraDirection), dFdy(cameraDirection)));
     vec3 camera = normalize(cameraDirection);
     for(int i = 0; i < 2; ++i) {
         vec3 lightDirection = normalize(lightDirections[i]);

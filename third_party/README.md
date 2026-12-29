@@ -8,6 +8,8 @@ files taken, the licence and how to update it.
 | --- | --- | --- | --- |
 | [ufbx](https://github.com/ufbx/ufbx) | 0.23.1 | MIT or Unlicense | FBX reading |
 | [fast_float](https://github.com/fastfloat/fast_float) | 5.0.0 | MIT | string-to-float conversion |
+| [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 + 85cd623 | MIT | glTF parsing |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT | decompressing glTF buffers |
 
 Ground rule for anything added here: permissive licence only (MIT, BSD, zlib,
 Apache-2.0, public domain), the licence file kept next to the code, and the pin
@@ -69,3 +71,31 @@ it costs no DLL and no vcpkg package.
 2. Update the version above.
 3. Rebuild and run `obj_loader_bench` on a couple of files -- the hashes
    recorded in `tools/README.md` must not move.
+
+## cgltf
+
+* **Version:** commit 85cd623 (85cd62382dfea638278962690cf515023f33ed00), which is
+  1.15 plus `KHR_meshopt_compression`; go back to a tag once a newer one has it
+* **Source:** https://github.com/jkuhlmann/cgltf
+* **Files:** `cgltf.h`, `LICENSE`; `cgltf.c` is ours and only compiles the header
+* **License:** MIT -- see `LICENSE`
+
+Parses the JSON, finds and loads the buffers and converts accessors to floats.
+`GltfLoader.cpp` runs `cgltf_validate()` on every file before reading from it, as
+the accessor functions don't check bounds themselves.
+
+## meshoptimizer
+
+* **Version:** v1.3 (pinned)
+* **Source:** https://github.com/zeux/meshoptimizer
+* **Files:** `meshoptimizer.h`, `allocator.cpp`, `indexcodec.cpp`,
+  `vertexcodec.cpp` and `vertexfilter.cpp` from `src/`, `LICENSE.md`
+* **License:** MIT -- see `LICENSE.md`
+
+Only the codecs, for glTF files using `EXT_meshopt_compression` or
+`KHR_meshopt_compression` (what `gltfpack -c` writes).
+
+### Updating either
+
+1. Copy the files listed above from the new version, and update it here.
+2. Rebuild and run `loader_tests`.

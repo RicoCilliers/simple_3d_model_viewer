@@ -9,7 +9,7 @@ endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 project(simple_3d_model_viewer
-    DESCRIPTION "Minimal OBJ/FBX model viewer built with Corrade + Magnum"
+    DESCRIPTION "Minimal 3D model viewer built with Corrade + Magnum"
     LANGUAGES C CXX)
 
 # Magnum 2020.06 needs at least C++11, C++17 is used here as well.
@@ -35,12 +35,25 @@ target_include_directories(ufbx PUBLIC third_party/ufbx)
 # the renderer consumes. Must match in ufbx.c and every includer, hence PUBLIC.
 target_compile_definitions(ufbx PUBLIC UFBX_REAL_IS_FLOAT)
 set_target_properties(ufbx PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+
+# glTF parsing and the decoders for compressed glTF files, both MIT
+add_library(cgltf STATIC third_party/cgltf/cgltf.c)
+target_include_directories(cgltf PUBLIC third_party/cgltf)
+add_library(meshoptimizer STATIC
+    third_party/meshoptimizer/allocator.cpp
+    third_party/meshoptimizer/indexcodec.cpp
+    third_party/meshoptimizer/vertexcodec.cpp
+    third_party/meshoptimizer/vertexfilter.cpp)
+target_include_directories(meshoptimizer PUBLIC third_party/meshoptimizer)
+
 # Third-party code -- build it warning-free rather than policing someone else's
-if(MSVC)
-    target_compile_options(ufbx PRIVATE /w)
-else()
-    target_compile_options(ufbx PRIVATE -w)
-endif()
+foreach(library ufbx cgltf meshoptimizer)
+    if(MSVC)
+        target_compile_options(${library} PRIVATE /w)
+    else()
+        target_compile_options(${library} PRIVATE -w)
+    endif()
+endforeach()
 
 # fast_float is a single MIT-licensed header for string-to-float conversion,
 # vendored in third_party/fast_float -- see third_party/README.md. Header-only,
@@ -48,11 +61,20 @@ endif()
 add_library(fast_float INTERFACE)
 target_include_directories(fast_float INTERFACE third_party/fast_float)
 
+# Everything that turns a file into a Mesh; shared by the viewer, the benchmark
+# and the tests, and independent of Magnum
+add_library(loaders STATIC
+    src/FbxLoader.cpp
+    src/GltfLoader.cpp
+    src/ModelLoader.cpp
+    src/ObjLoader.cpp
+    src/StlLoader.cpp)
+target_include_directories(loaders PUBLIC src)
+target_link_libraries(loaders PRIVATE cgltf fast_float meshoptimizer ufbx)
+
 # The viewer is a windowed application, otherwise a console opens next to it
 add_executable(model_viewer WIN32
     src/main.cpp
-    src/FbxLoader.cpp
-    src/ObjLoader.cpp
     src/PhongShader.cpp
     src/WindowIconData.cpp)
 
@@ -86,27 +108,18 @@ target_link_libraries(model_viewer PRIVATE
     Corrade::Utility
     Magnum::GL
     Magnum::Sdl2Application
-    fast_float
-    ufbx)
+    loaders)
 
-# Benchmark for the OBJ loader, see tools/README.md. It loads a file a few
-# times, reports timings and peak memory, and prints a hash over the resulting
-# mesh so a rewrite can be checked for byte-identical output.
-add_executable(obj_loader_bench
-    tools/bench_obj.cpp
-    src/ObjLoader.cpp)
-# The benchmark lives in tools/ while the loader header lives in src/
-target_include_directories(obj_loader_bench PRIVATE src)
-target_link_libraries(obj_loader_bench PRIVATE fast_float)
+# Benchmark for the loaders, see tools/README.md. It loads a file a few times,
+# reports timings and peak memory, and prints a hash over the resulting mesh so a
+# rewrite can be checked for byte-identical output.
+add_executable(obj_loader_bench tools/bench_obj.cpp)
+target_link_libraries(obj_loader_bench PRIVATE loaders)
 
 # Loads the small files in test_geometry/ and checks the result; run with ctest
 enable_testing()
-add_executable(loader_tests
-    tests/test_loaders.cpp
-    src/FbxLoader.cpp
-    src/ObjLoader.cpp)
-target_include_directories(loader_tests PRIVATE src)
-target_link_libraries(loader_tests PRIVATE fast_float ufbx)
+add_executable(loader_tests tests/test_loaders.cpp)
+target_link_libraries(loader_tests PRIVATE loaders)
 if(WIN32)
     target_sources(loader_tests PRIVATE resources/utf8.manifest)
 endif()

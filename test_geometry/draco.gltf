@@ -1,0 +1,281 @@
+{
+ "asset": {
+  "version": "2.0",
+  "generator": "hand-made for simple_3d_model_viewer"
+ },
+ "scene": 0,
+ "scenes": [
+  {
+   "nodes": [
+    0,
+    2,
+    3
+   ]
+  },
+  {
+   "nodes": [
+    4
+   ]
+  }
+ ],
+ "nodes": [
+  {
+   "name": "uneven scale",
+   "scale": [
+    1,
+    3,
+    0.5
+   ],
+   "rotation": [
+    0.1844009,
+    0.2518964,
+    0.6881937,
+    0.6549305
+   ],
+   "mesh": 0,
+   "children": [
+    1
+   ]
+  },
+  {
+   "name": "mirrored child",
+   "translation": [
+    2,
+    0,
+    0
+   ],
+   "scale": [
+    -1,
+    1,
+    1
+   ],
+   "mesh": 0
+  },
+  {
+   "name": "no normals",
+   "translation": [
+    -3,
+    0,
+    0
+   ],
+   "mesh": 1
+  },
+  {
+   "name": "strip, fan, lines",
+   "translation": [
+    0,
+    -3,
+    0
+   ],
+   "mesh": 2
+  },
+  {
+   "name": "other scene",
+   "mesh": 0
+  }
+ ],
+ "meshes": [
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 0,
+      "NORMAL": 1,
+      "TEXCOORD_0": 2
+     },
+     "indices": 3
+    }
+   ]
+  },
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 4
+     },
+     "indices": 5
+    }
+   ]
+  },
+  {
+   "primitives": [
+    {
+     "attributes": {
+      "POSITION": 6
+     },
+     "mode": 5
+    },
+    {
+     "attributes": {
+      "POSITION": 7
+     },
+     "mode": 6
+    },
+    {
+     "attributes": {
+      "POSITION": 7
+     },
+     "mode": 2
+    }
+   ]
+  }
+ ],
+ "accessors": [
+  {
+   "bufferView": 0,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC3",
+   "min": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "bufferView": 1,
+   "componentType": 5120,
+   "count": 24,
+   "type": "VEC3",
+   "normalized": true
+  },
+  {
+   "bufferView": 2,
+   "componentType": 5126,
+   "count": 24,
+   "type": "VEC2"
+  },
+  {
+   "bufferView": 3,
+   "componentType": 5123,
+   "count": 36,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 4,
+   "componentType": 5126,
+   "count": 8,
+   "type": "VEC3",
+   "min": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  {
+   "bufferView": 5,
+   "componentType": 5121,
+   "count": 36,
+   "type": "SCALAR"
+  },
+  {
+   "bufferView": 6,
+   "componentType": 5126,
+   "count": 5,
+   "type": "VEC3",
+   "min": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    1.0,
+    2.0,
+    0.0
+   ]
+  },
+  {
+   "bufferView": 7,
+   "componentType": 5126,
+   "count": 4,
+   "type": "VEC3",
+   "min": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max": [
+    1.0,
+    1.0,
+    0.0
+   ]
+  }
+ ],
+ "bufferViews": [
+  {
+   "buffer": 0,
+   "byteOffset": 0,
+   "byteLength": 288,
+   "byteStride": 12,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 288,
+   "byteLength": 96,
+   "byteStride": 4,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 384,
+   "byteLength": 192,
+   "byteStride": 8,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 576,
+   "byteLength": 72,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 648,
+   "byteLength": 96,
+   "byteStride": 12,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 744,
+   "byteLength": 36,
+   "target": 34963
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 780,
+   "byteLength": 60,
+   "byteStride": 12,
+   "target": 34962
+  },
+  {
+   "buffer": 0,
+   "byteOffset": 840,
+   "byteLength": 48,
+   "byteStride": 12,
+   "target": 34962
+  }
+ ],
+ "buffers": [
+  {
+   "byteLength": 888
+  }
+ ],
+ "extensionsUsed": [
+  "KHR_draco_mesh_compression"
+ ],
+ "extensionsRequired": [
+  "KHR_draco_mesh_compression"
+ ]
+}

@@ -4,6 +4,10 @@
 
 *.obj text
 *.mtl text
+*.gltf text
+*.bin binary
+*.glb binary
 *.png binary
+*.stl binary
 *.ico binary
 *.blend binary

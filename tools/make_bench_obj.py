@@ -1,4 +1,4 @@
-"""Generate large Wavefront OBJ files for benchmarking ObjLoader.
+"""Generate large model files for benchmarking the loaders.
 
 Everything is written with fixed-point formatting and newline-only line
 endings, so the files are byte-stable across runs and easy to compare.
@@ -11,13 +11,17 @@ Produces:
     grid_100k_quads.obj   ~317 x 317 quads                    (15.7 MB)
     grid_1m_quads.obj     1000 x 1000 quads                   (167.4 MB)
     tris_100k.obj         ~317 x 317 quads as triangles, v only (7.0 MB)
+    grid_1m_quads.glb     the same grid as indexed triangles  (48 MB)
+    grid_1m_quads.stl     the same as loose triangles         (100 MB)
 
 The files are gitignored (see the note in `test_geometry/README.md`);
 `tools/make_bench_blend.py` adds a realistic Blender export on top of these.
 """
 
+import json
 import math
 import os
+import struct
 import sys
 
 
@@ -153,6 +157,50 @@ def write_scan(path, triangles):
         f.write(''.join(chunk))
 
 
+def write_binary_grid(path, cells):
+    """The same number of triangles as write_grid(), as an indexed GLB with
+    normals or, with the .stl extension, as a binary STL."""
+    side = cells + 1
+    points = [struct.pack('<3f', x / cells * 2.0 - 1.0, y / cells * 2.0 - 1.0,
+                          0.1 * math.sin(x * 0.05) * math.cos(y * 0.05))
+              for y in range(side) for x in range(side)]
+    corners = [(y * side + x, y * side + x + 1, y * side + x + side + 1,
+                y * side + x + side) for y in range(cells) for x in range(cells)]
+    triangles = [t for a, b, c, d in corners for t in ((a, b, c), (a, c, d))]
+
+    with open(path, 'wb') as f:
+        if path.endswith('.stl'):
+            f.write(b'grid'.ljust(80) + struct.pack('<I', len(triangles)))
+            for a, b, c in triangles:
+                f.write(bytes(12) + points[a] + points[b] + points[c] + bytes(2))
+            return
+
+        count = len(points)
+        buffers = [b''.join(points), struct.pack('<3f', 0.0, 0.0, 1.0) * count,
+                   b''.join(struct.pack('<3I', *t) for t in triangles)]
+        sizes = [len(b) for b in buffers]
+        header = json.dumps({
+            'asset': {'version': '2.0'},
+            'scenes': [{'nodes': [0]}],
+            'nodes': [{'mesh': 0}],
+            'meshes': [{'primitives': [
+                {'attributes': {'POSITION': 0, 'NORMAL': 1}, 'indices': 2}]}],
+            'accessors': [
+                {'bufferView': 0, 'componentType': 5126, 'count': count, 'type': 'VEC3',
+                 'min': [-1.0, -1.0, -0.1], 'max': [1.0, 1.0, 0.1]},
+                {'bufferView': 1, 'componentType': 5126, 'count': count, 'type': 'VEC3'},
+                {'bufferView': 2, 'componentType': 5125, 'count': len(triangles) * 3,
+                 'type': 'SCALAR'}],
+            'bufferViews': [{'buffer': 0, 'byteOffset': sum(sizes[:i]), 'byteLength': size}
+                            for i, size in enumerate(sizes)],
+            'buffers': [{'byteLength': sum(sizes)}]}).encode()
+        header += b' ' * (-len(header) % 4)
+        f.write(struct.pack('<4s4I', b'glTF', 2, 28 + len(header) + sum(sizes),
+                            len(header), 0x4E4F534A) + header)
+        f.write(struct.pack('<2I', sum(sizes), 0x004E4942))
+        f.writelines(buffers)
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'test_geometry')
@@ -163,6 +211,8 @@ def main():
         ('grid_100k_quads.obj', lambda p: write_grid(p, 317)),
         ('grid_1m_quads.obj', lambda p: write_grid(p, 1000)),
         ('tris_100k.obj', lambda p: write_triangles(p, 317)),
+        ('grid_1m_quads.glb', lambda p: write_binary_grid(p, 1000)),
+        ('grid_1m_quads.stl', lambda p: write_binary_grid(p, 1000)),
     ]
 
     for name, job in jobs:

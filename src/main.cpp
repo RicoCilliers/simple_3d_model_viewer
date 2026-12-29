@@ -1,5 +1,5 @@
 /*
-    Simple 3D model viewer -- displays a single .obj or .fbx file in a window.
+    Simple 3D model viewer -- displays a single model file in a window.
 
     Navigation follows Blender's default keymap:
         middle mouse button drag     orbit
@@ -8,20 +8,20 @@
         mouse wheel                  zoom
 
     Plus, viewer-specific:
-        drop an .obj/.fbx file       load / replace the model
+        drop a model file            load / replace the model
+        U                            switch between Y and Z pointing up
         numpad . / Home              frame the model (a load does this too)
         Esc                          quit
 */
 
-#include "FbxLoader.h"
 #include "Mesh.h"
-#include "ObjLoader.h"
+#include "ModelLoader.h"
 #include "PhongShader.h"
 #include "WindowIconData.h"
 
-#include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
@@ -76,22 +76,6 @@ constexpr Float FrameMargin = 1.1f;
 
 /** Window title while no model is loaded, and the start of it otherwise */
 constexpr const char* WindowTitle = "Simple 3D Model Viewer";
-
-/** @brief Lowercase extension of @p filename, including the dot
- *
- * Returns an empty string if the file name has no extension. Dots in directory
- * names are ignored.
- */
-std::string lowercaseExtension(const std::string& filename) {
-    const std::size_t slash = filename.find_last_of("/\\");
-    const std::size_t dot = filename.find_last_of('.');
-    if(dot == std::string::npos || (slash != std::string::npos && dot < slash)) return {};
-
-    std::string extension = filename.substr(dot);
-    for(char& c: extension)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
-    return extension;
-}
 
 /** Tangent of half of the fixed vertical field of view used by the projection.
     Magnum takes a horizontal FOV, so drawEvent() derives it from this; the pan
@@ -169,6 +153,9 @@ class ModelViewer: public Platform::Application {
             if the file couldn't be loaded, in which case nothing is changed */
         bool loadModel(const std::string& filename);
 
+        /** Calculate @ref _model and @ref _modelBounds from @ref _fileBounds */
+        void updateTransform();
+
         /** Move the camera so that the current model fills the view, seen from
             the current angle and leaving @ref FrameMargin of empty space around
             it. Does nothing if no model is loaded or the window has no area. */
@@ -186,8 +173,15 @@ class ModelViewer: public Platform::Application {
         /** Blinn-Phong shader with two light sources, see PhongShader.h */
         Render::PhongShader _shader{NoCreate};
 
-        /** Transformation centering the model at origin and scaling it into a
-            unit-radius sphere */
+        /** Bounding box of the model with the coordinates it has in the file */
+        Range3D _fileBounds;
+
+        /** Whether Z points up in the file instead of Y. Not every format says
+            so, which is why it can be switched. */
+        bool _zUp = false;
+
+        /** Transformation turning the model upright, centering it at origin and
+            scaling it into a unit-radius sphere */
         Matrix4 _model{Math::IdentityInit};
 
         /** Bounding box of the model after @ref _model is applied, i.e. in the
@@ -291,7 +285,7 @@ ModelViewer::ModelViewer(const Arguments& arguments):
     /* A missing or broken model is not fatal: the window stays open so a file
        can be dropped into it */
     if(filename.empty() || !loadModel(filename))
-        setWindowTitle(std::string{WindowTitle} + " - drop an OBJ or FBX file here");
+        setWindowTitle(std::string{WindowTitle} + " - drop an OBJ, FBX, GLB, glTF or STL file here");
 
     redraw();
 }
@@ -306,14 +300,8 @@ bool ModelViewer::loadModel(const std::string& filename) {
     /* Failures are reported through @p error instead of exceptions so that a
        bad file can be rejected without touching the currently shown model */
     std::string error;
-    /* Pick the loader by extension; anything that isn't .fbx goes through the
-       OBJ loader, so extensionless files keep working as before */
-    /* The OBJ loader repairs instead of refusing a file; keep what it had to
-       drop so a partial model doesn't look like a complete one */
-    ObjLoader::LoadStats objStats;
-    std::optional<Mesh> meshData =
-        lowercaseExtension(filename) == ".fbx" ?
-            FbxLoader::loadFbx(filename, error) : ObjLoader::loadObj(filename, error, &objStats);
+    std::uint32_t invalidFaces;
+    std::optional<Mesh> meshData = ModelLoader::loadModel(filename, error, invalidFaces);
     if(!meshData) {
         showError(error);
         return false;
@@ -338,9 +326,7 @@ bool ModelViewer::loadModel(const std::string& filename) {
     auto isFinite = [](const Vector3& v) {
         return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z());
     };
-    Vector3 center = (min + max)*0.5f;
-    Float radius = (max - min).length()*0.5f;
-    if(!isFinite(center) || !std::isfinite(radius)) {
+    if(!isFinite(min) || !isFinite(max)) {
         bool found = false;
         for(std::size_t i = 0; i != positions.size(); ++i) {
             if(!isFinite(positions[i])) continue;
@@ -348,17 +334,8 @@ bool ModelViewer::loadModel(const std::string& filename) {
             max = found ? Vector3{Math::max(max, positions[i])} : positions[i];
             found = true;
         }
-        center = found ? Vector3{(min + max)*0.5f} : Vector3{0.0f};
-        radius = found ? (max - min).length()*0.5f : 0.0f;
+        if(!found) min = max = Vector3{0.0f};
     }
-
-    /* scaling * translation, applied as scale(translate(p)): the bounding box
-       center first moves to the origin, then half of the box diagonal is scaled
-       to 1. A sphere around the box has exactly that radius, so the model fits
-       into a unit sphere no matter how it's oriented. The 1/radius guard keeps
-       degenerate (zero-size) models from producing an infinite scale. */
-    const Matrix4 model = Matrix4::scaling(Vector3{radius > 0.0f ? 1.0f/radius : 1.0f})*
-        Matrix4::translation(-center);
 
     /* Upload to the GPU, binding the attributes to the locations declared in
        PhongShader.cpp. UVs stay on the CPU as no shader reads them yet. A local
@@ -371,34 +348,35 @@ bool ModelViewer::loadModel(const std::string& filename) {
         return buffer;
     };
     GL::Mesh mesh;
-    mesh.setCount(Int(meshData->indices.size()))
+    mesh.setCount(Int(meshData->triangleCount()*3))
         .addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->positions),
-            0, GL::Attribute<0, Vector3>{})
-        .addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->normals),
-            0, GL::Attribute<5, Vector3>{})
-        .setIndexBuffer(upload(GL::Buffer::TargetHint::ElementArray, meshData->indices),
+            0, GL::Attribute<0, Vector3>{});
+    /* Without a buffer the attribute reads as zero, which the shader takes as
+       flat shading, see Mesh::normals */
+    if(!meshData->normals.empty())
+        mesh.addVertexBuffer(upload(GL::Buffer::TargetHint::Array, meshData->normals),
+            0, GL::Attribute<5, Vector3>{});
+    if(!meshData->indices.empty())
+        mesh.setIndexBuffer(upload(GL::Buffer::TargetHint::ElementArray, meshData->indices),
             0, GL::MeshIndexType::UnsignedInt);
 
-    /* Report the index count, not a triangle count (3 indices per triangle) */
     Debug{} << "Loaded" << filename.c_str() << "with" << positions.size() << "vertices and"
-            << meshData->indices.size() << "indices, UVs:"
+            << meshData->triangleCount() << "triangles, UVs:"
             << (meshData->textureCoordinates.empty() ? "no" : "yes");
 
     /* The title takes UTF-8, which is also what SDL gives us for dropped files */
     std::string title = std::string{WindowTitle} + " - " + filename;
     /* The loader repairs instead of refusing a file, so say what it had to drop
        -- a partial model shouldn't look like a complete one */
-    if(objStats.invalidFaces)
-        title += " (" + std::to_string(objStats.invalidFaces) + " broken faces skipped)";
+    if(invalidFaces)
+        title += " (" + std::to_string(invalidFaces) + " broken faces skipped)";
 
     /* Only replace the previous model once everything succeeded -- that's what
        makes a failed drag & drop a no-op instead of clearing the view */
     _mesh = std::move(mesh);
-    _model = model;
-    /* The box that transform was derived from, now in world space; it is a
-       translation and a uniform scale, so transforming the two corners is
-       enough. frameModel() below needs it. */
-    _modelBounds = Range3D{_model.transformPoint(min), _model.transformPoint(max)};
+    _fileBounds = Range3D{min, max};
+    _zUp = meshData->zUp;
+    updateTransform();
     /* Keep the CPU-side data around so e.g. the UV attribute is still readable
        after this function returns; it also doubles as the "is a model loaded"
        flag used by drawEvent() */
@@ -414,6 +392,26 @@ bool ModelViewer::loadModel(const std::string& filename) {
     setWindowTitle(title);
     redraw();
     return true;
+}
+
+void ModelViewer::updateTransform() {
+    const Vector3 center = _fileBounds.center();
+    const Float radius = _fileBounds.size().length()*0.5f;
+
+    /* rotation * scaling * translation, applied from the right: the bounding box
+       center first moves to the origin, then half of the box diagonal is scaled
+       to 1. A sphere around the box has exactly that radius, so the model fits
+       into a unit sphere no matter how it's oriented. The 1/radius guard keeps
+       degenerate (zero-size) models from producing an infinite scale. */
+    _model = (_zUp ? Matrix4::rotationX(Deg{-90.0f}) : Matrix4{})*
+        Matrix4::scaling(Vector3{radius > 0.0f && std::isfinite(1.0f/radius) ? 1.0f/radius : 1.0f})*
+        Matrix4::translation(-center);
+
+    /* The rotation is by a right angle, so the box stays aligned to the axes and
+       transforming two opposite corners is enough. They may swap sides, though. */
+    const Vector3 a = _model.transformPoint(_fileBounds.min());
+    const Vector3 b = _model.transformPoint(_fileBounds.max());
+    _modelBounds = Range3D{Math::min(a, b), Math::max(a, b)};
 }
 
 void ModelViewer::frameModel() {
@@ -532,6 +530,10 @@ void ModelViewer::keyPressEvent(KeyEvent& event) {
     if(event.key() == KeyEvent::Key::Home ||
        event.key() == KeyEvent::Key::NumDecimal ||
        event.key() == static_cast<KeyEvent::Key>(SDLK_KP_PERIOD)) {
+        frameModel();
+    } else if(event.key() == KeyEvent::Key::U && _meshData) {
+        _zUp = !_zUp;
+        updateTransform();
         frameModel();
     } else if(event.key() == KeyEvent::Key::Esc) {
         exit(0);

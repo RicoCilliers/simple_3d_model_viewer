@@ -6,14 +6,14 @@ needed to build or run the viewer.
 | File | What it does |
 | --- | --- |
 | `make_icon.ps1` | Turns `resources/icon-source.png` into `resources/viewer.ico` and `src/WindowIconData.{h,cpp}` -- see `resources/README.md` |
-| `make_bench_obj.py` | Generates synthetic OBJ files for the loader benchmark (~190 MB) |
+| `make_bench_obj.py` | Generates synthetic OBJ, GLB and STL files for the loader benchmark (~340 MB) |
 | `make_bench_blend.py` | Exports a realistic 126k-quad OBJ out of Blender (needs Blender) |
 | `bench_obj.cpp` | The benchmark itself, built as the `obj_loader_bench` target |
 
-## Benchmarking the OBJ loader
+## Benchmarking the loaders
 
 ```bat
-:: 1. test files, ~190 MB, into test_geometry\ (gitignored)
+:: 1. test files, ~340 MB, into test_geometry\ (gitignored)
 python tools\make_bench_obj.py
 
 :: 2. optional: one real Blender export, test_geometry\suzanne_subd4.obj

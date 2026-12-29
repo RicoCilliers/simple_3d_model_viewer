@@ -1,5 +1,5 @@
 /*
-    Benchmark for the OBJ loader.
+    Benchmark for the loaders.
 
     Loads one file a number of times and reports the fastest run, the mesh that
     came out of it and the process peak memory. Besides the timings it prints a
@@ -8,10 +8,10 @@
 
     See tools/README.md for the workflow and the numbers recorded so far.
 
-    Usage: obj_loader_bench <file.obj> [iterations]
+    Usage: obj_loader_bench <file> [iterations]
 */
 
-#include "ObjLoader.h"
+#include "ModelLoader.h"
 
 #include <algorithm>
 #include <chrono>
@@ -75,7 +75,7 @@ std::size_t peakMemory() {
 
 int main(int argc, char** argv) {
     if(argc < 2) {
-        std::printf("usage: obj_loader_bench <file.obj> [iterations]\n");
+        std::printf("usage: obj_loader_bench <file> [iterations]\n");
         return 1;
     }
     const char* path = argv[1];
@@ -90,6 +90,7 @@ int main(int argc, char** argv) {
     const double megabytes = double(size)/1e6;
 
     std::string error;
+    std::uint32_t invalidFaces;
     double bestMs = 1e30;
     std::size_t vertexCount = 0, indexCount = 0;
     std::uint64_t hash = 0;
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
 
     for(int i = 0; i != iterations; ++i) {
         const auto start = std::chrono::steady_clock::now();
-        const std::optional<Mesh> mesh = ObjLoader::loadObj(path, error);
+        const std::optional<Mesh> mesh = ModelLoader::loadModel(path, error, invalidFaces);
         const auto end = std::chrono::steady_clock::now();
 
         if(!mesh) {
