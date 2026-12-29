@@ -7,7 +7,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # The version is shown by F1 and in the properties of the Windows executable, and
 # a release is tagged with it, see README.md
 project(simple_3d_model_viewer
-    VERSION 1.0.0
+    VERSION 1.1.0
     DESCRIPTION "Minimal 3D model viewer"
     LANGUAGES C CXX)
 
@@ -77,6 +77,7 @@ add_executable(model_viewer WIN32
     src/Dialogs.cpp
     src/FontData.cpp
     src/main.cpp
+    src/OpenWith.cpp
     src/PhongShader.cpp
     src/Shader.cpp
     src/TextOverlay.cpp

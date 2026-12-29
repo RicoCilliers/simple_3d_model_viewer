@@ -1,7 +1,7 @@
 #ifndef Simple3dModelViewer_HelpText_h
 #define Simple3dModelViewer_HelpText_h
 /*
-    What F1 shows. The font has only the characters listed in FontData.h.
+    What F1 and F2 show. The font has only the characters listed in FontData.h.
 
     The licences of everything in third_party/ ask for their notices to come with
     the program, so a new library has to be added here too.
@@ -21,7 +21,22 @@ U                     switch between Y and Z pointing up
 Ctrl + O              open a file, or drop it into the window
 Esc                   quit
 
-F1                    licences)";
+F1                    licences
+F2                    add to or remove from the "Open with" menu)";
+
+constexpr const char* OpenWithAddedText =
+R"(Added to the "Open with" menu for OBJ, FBX, glTF and STL files.
+
+To open them with a double click, choose the viewer there
+and make it the default.
+
+Press F2 again to remove it, for example before deleting
+the viewer. After moving the viewer, press F2 to update it.)";
+
+constexpr const char* OpenWithRemovedText =
+R"(Removed from the "Open with" menu.
+
+Press F2 again to add it back.)";
 
 constexpr const char* LicensesText =
 R"(This program contains:

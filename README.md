@@ -32,6 +32,7 @@ Drop a model into the window, press `Ctrl+O`, or drop a file onto the program it
 | `U` | switch between Y and Z pointing up |
 | `Ctrl+O` | open a file |
 | `F1` | show the controls, press again for the licences |
+| `F2` | add the viewer to the "Open with" menu, press again to remove it |
 | `Esc` | quit |
 
 The middle button works like in Blender.
@@ -45,6 +46,15 @@ model_viewer.exe D:\models\thing.fbx
 ```
 
 Without one the viewer opens empty, except in the root of this repository, where it shows `test_geometry/model.obj`.
+
+### Opening files with a double click
+
+Press `F2` in the viewer. That adds it to the "Open with" menu for all supported files, for the current user only. Then make it the default for the formats you want:
+
+- **Windows**: right-click a file, choose **Open with** > **Choose another app**, pick Simple 3D Model Viewer and click **Always**. On Windows 10, tick **Always use this app** instead.
+- **Linux**: look for "Open with" when right-clicking a file, or in its properties. The viewer also appears in the applications menu.
+
+The entry points to where the viewer is at that moment, so put it in its final place first. If you move it later, press `F2` again. Before deleting it, press `F2` to remove the entry.
 
 ### What it shows
 
@@ -133,6 +143,7 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 | `PhongShader`, `Shader` | Drawing the model |
 | `TextOverlay`, `FontData`, `HelpText.h` | The on-screen text |
 | `Dialogs` | Error messages and the open dialog |
+| `OpenWith` | The entry in the "Open with" menu |
 | `WindowIconData` | The window icon, see `resources/README.md` |
 | `Version.h.in` | The version, filled in from `CMakeLists.txt` |
 

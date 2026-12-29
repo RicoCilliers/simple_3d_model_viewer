@@ -14,6 +14,7 @@
         U                            switch between Y and Z pointing up
         numpad . / Home              frame the model (a load does this too)
         F1                           show the controls, then the licences
+        F2                           add to or remove from "Open with"
         Esc                          quit
 */
 
@@ -22,6 +23,7 @@
 #include "Matrix.h"
 #include "Mesh.h"
 #include "ModelLoader.h"
+#include "OpenWith.h"
 #include "PhongShader.h"
 #include "TextOverlay.h"
 #include "WindowIconData.h"
@@ -221,8 +223,8 @@ class ModelViewer {
         std::unique_ptr<Load> _load;
         std::string _nextFilename;
 
-        /** Page of the help that is open */
-        enum class Help { None, Controls, Licenses } _help = Help::None;
+        /** Page of the help that is open. The last two confirm what F2 did. */
+        enum class Help { None, Controls, Licenses, OpenWithAdded, OpenWithRemoved } _help = Help::None;
 
         /** CPU-side copy of the loaded mesh, so positions, normals and
             texture coordinates stay accessible */
@@ -507,8 +509,12 @@ void ModelViewer::draw() {
 const char* ModelViewer::overlayText() const {
     if(_help == Help::Controls) return ControlsText;
     if(_help == Help::Licenses) return LicensesText;
+    if(_help == Help::OpenWithAdded) return OpenWithAddedText;
+    if(_help == Help::OpenWithRemoved) return OpenWithRemovedText;
     if(_load) return glfwGetTime() - _load->startTime >= LoadingTextDelay ? "Loading..." : nullptr;
-    if(!_mesh) return "Drop a 3D model here, or press Ctrl + O to open one.\n\nF1 shows the controls.";
+    if(!_mesh) return "Drop a 3D model here, or press Ctrl + O to open one.\n\n"
+        "F1 shows the controls.\n"
+        "F2 adds the viewer to the \"Open with\" menu, or removes it.";
     return nullptr;
 }
 
@@ -537,8 +543,15 @@ void ModelViewer::keyPressed(int key, int modifiers) {
     if(key == GLFW_KEY_HOME || key == GLFW_KEY_KP_DECIMAL) {
         frameModel();
     } else if(key == GLFW_KEY_F1) {
-        _help = _help == Help::None ? Help::Controls :
-            _help == Help::Controls ? Help::Licenses : Help::None;
+        _help = _help == Help::Controls ? Help::Licenses :
+            _help == Help::Licenses ? Help::None : Help::Controls;
+        _needsDraw = true;
+    } else if(key == GLFW_KEY_F2) {
+        const bool remove = isInOpenWith();
+        if(remove ? removeFromOpenWith() : addToOpenWith())
+            _help = remove ? Help::OpenWithRemoved : Help::OpenWithAdded;
+        else
+            showErrorDialog(_window, WindowTitle, "Cannot change the \"Open with\" menu.");
         _needsDraw = true;
     } else if(key == GLFW_KEY_ESCAPE) {
         if(_help == Help::None) glfwSetWindowShouldClose(_window, GLFW_TRUE);
