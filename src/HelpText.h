@@ -25,13 +25,14 @@ F1                    licences
 F2                    add to or remove from the "Open with" menu)";
 
 constexpr const char* OpenWithAddedText =
-R"(Added to the "Open with" menu for OBJ, FBX, glTF and STL files.
+R"(Added to the "Open with" menu for OBJ, FBX, glTF, PLY and STL files.
 
 To open them with a double click, choose the viewer there
 and make it the default.
 
 Press F2 again to remove it, for example before deleting
-the viewer. After moving the viewer, press F2 to update it.)";
+the viewer. After moving or updating the viewer, press F2
+to update it.)";
 
 constexpr const char* OpenWithRemovedText =
 R"(Removed from the "Open with" menu.

@@ -7,6 +7,7 @@
 #include "FbxLoader.h"
 #include "GltfLoader.h"
 #include "ObjLoader.h"
+#include "PlyLoader.h"
 #include "StlLoader.h"
 
 namespace ModelLoader {
@@ -45,6 +46,8 @@ std::optional<Mesh> loadModel(const std::string& filename, std::string& error,
         return GltfLoader::loadGltf(filename, error, invalidFaces);
     if(std::memcmp(signature, "Kaydara FBX Binary", 18) == 0 || extension == ".fbx")
         return FbxLoader::loadFbx(filename, error);
+    if(std::memcmp(signature, "ply\n", 4) == 0 || std::memcmp(signature, "ply\r", 4) == 0 || extension == ".ply")
+        return PlyLoader::loadPly(filename, error, invalidFaces);
     if(extension == ".stl")
         return StlLoader::loadStl(filename, error);
 

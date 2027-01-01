@@ -7,7 +7,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # The version is shown by F1 and in the properties of the Windows executable, and
 # a release is tagged with it, see README.md
 project(simple_3d_model_viewer
-    VERSION 1.1.0
+    VERSION 1.2.0
     DESCRIPTION "Minimal 3D model viewer"
     LANGUAGES C CXX)
 
@@ -68,6 +68,7 @@ add_library(loaders STATIC
     src/GltfLoader.cpp
     src/ModelLoader.cpp
     src/ObjLoader.cpp
+    src/PlyLoader.cpp
     src/StlLoader.cpp)
 target_include_directories(loaders PUBLIC src)
 target_link_libraries(loaders PRIVATE cgltf fast_float meshoptimizer ufbx)

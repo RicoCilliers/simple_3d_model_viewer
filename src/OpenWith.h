@@ -7,8 +7,8 @@
 
 /** @brief Whether the entry is there and starts this copy of the viewer
  *
- * It is @cpp false @ce after the viewer was moved, in which case adding it again
- * replaces the outdated one.
+ * It is @cpp false @ce after the viewer was moved, or replaced by a version that
+ * supports more formats. Adding it again brings it up to date.
  */
 bool isInOpenWith();
 

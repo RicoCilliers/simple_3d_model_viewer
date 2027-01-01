@@ -1,6 +1,6 @@
 # Simple 3D model viewer
 
-A small, fast viewer for 3D models on Windows and Linux. It is a single file that runs without installing anything, and it opens OBJ, FBX, glTF (`.glb` and `.gltf`) and STL.
+A small, fast viewer for 3D models on Windows and Linux. It is a single file that runs without installing anything, and it opens OBJ, FBX, glTF (`.glb` and `.gltf`), PLY and STL.
 
 ![the viewer showing a detailed sculpture of a winged creature](docs/screenshot.png)
 
@@ -54,7 +54,7 @@ Press `F2` in the viewer. That adds it to the "Open with" menu for all supported
 - **Windows**: right-click a file, choose **Open with** > **Choose another app**, pick Simple 3D Model Viewer and click **Always**. On Windows 10, tick **Always use this app** instead.
 - **Linux**: look for "Open with" when right-clicking a file, or in its properties. The viewer also appears in the applications menu.
 
-The entry points to where the viewer is at that moment, so put it in its final place first. If you move it later, press `F2` again. Before deleting it, press `F2` to remove the entry.
+The entry points to where the viewer is at that moment, so put it in its final place first. If you move it later, or replace it with a new version, press `F2` again. Before deleting it, press `F2` to remove the entry.
 
 ### What it shows
 
@@ -65,6 +65,7 @@ Every model is drawn in the same plain material, as one mesh, to show its shape.
 | OBJ | Polygons are triangulated. |
 | FBX | Binary and ASCII. The up axis comes from the file. |
 | glTF | Files compressed with meshoptimizer load. Ones that need Draco or GPU instancing are refused with a message. |
+| PLY | Binary and ASCII. The format doesn't say which way is up, so Z is assumed. Point clouds and Gaussian splats have no surface to show and are refused with a message. |
 | STL | Binary and ASCII. The format doesn't say which way is up, so Z is assumed. |
 
 ### Requirements
@@ -136,8 +137,8 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 | --- | --- |
 | `main.cpp` | The window, the camera and everything the user does |
 | `ModelLoader` | Picks the loader for a file |
-| `ObjLoader`, `FbxLoader`, `GltfLoader`, `StlLoader` | One per format, all return a `Mesh` |
-| `TextReader.h` | Reading text files quickly, shared by OBJ and ASCII STL |
+| `ObjLoader`, `FbxLoader`, `GltfLoader`, `PlyLoader`, `StlLoader` | One per format, all return a `Mesh` |
+| `TextReader.h` | Reading text files quickly, shared by OBJ and ASCII PLY and STL |
 | `Mesh.h` | The mesh type and the vector operations the loaders need |
 | `Matrix.h` | The matrix operations the camera needs |
 | `PhongShader`, `Shader` | Drawing the model |
@@ -150,7 +151,7 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 - **Drawing** happens only when something changed. The rest of the time the viewer sleeps.
 - **Loading** runs in a second thread, one file at a time. The main thread uploads the result to the graphics card, as only that one can use OpenGL.
 - **Scale**: every model is centred and scaled into a sphere of radius 1, so the camera works the same for all of them.
-- **Normals**: a vertex without one is shaded flat, and the fragment shader works the normal out from the triangle. STL files and glTF files without normals rely on this. OBJ and FBX files without normals get generated ones.
+- **Normals**: a vertex without one is shaded flat, and the fragment shader works the normal out from the triangle. STL files and glTF files without normals rely on this. OBJ, FBX and PLY files without normals get generated ones.
 - **Dialogs**: Linux has no dialogs of its own, so the viewer starts `zenity` or `kdialog`. Error messages can also use `xmessage`, and are printed to the terminal.
 
 ### Loaders
@@ -158,6 +159,7 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 - **OBJ** is written for speed, and reads the file through a 1 MB buffer without ever holding all of it. Broken files are repaired where possible: faces with indices that don't exist are left out and counted, and triangles that use the same position twice are left out.
 - **FBX and glTF** apply the transformation of every node and merge all meshes into one. A mesh used by several nodes appears once for each.
 - **glTF** takes the default scene only. Skinned models show in their rest pose.
+- **PLY** files list in their header which values they hold, in which order and of which type. The loader follows that and skips what it has no use for, such as vertex colours.
 - **STL**: binary files are recognized by their exact size, because some of them start with `solid` like ASCII ones.
 
 Texture coordinates are kept in memory for future features such as mask painting, but nothing uses them yet.

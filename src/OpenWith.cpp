@@ -31,6 +31,7 @@ constexpr const char* ExtensionKeys[]{
     "Software\\Classes\\.fbx\\OpenWithProgids",
     "Software\\Classes\\.glb\\OpenWithProgids",
     "Software\\Classes\\.gltf\\OpenWithProgids",
+    "Software\\Classes\\.ply\\OpenWithProgids",
     "Software\\Classes\\.stl\\OpenWithProgids"
 };
 
@@ -60,6 +61,9 @@ bool isInOpenWith() {
     DWORD size = DWORD(command.size());
     if(RegGetValueA(HKEY_CURRENT_USER, (std::string{TypeKey} + "\\shell\\open\\command").c_str(),
         nullptr, RRF_RT_REG_SZ, nullptr, command.data(), &size) != ERROR_SUCCESS) return false;
+    for(const char* const extension: ExtensionKeys)
+        if(RegGetValueA(HKEY_CURRENT_USER, extension, TypeName, RRF_RT_ANY, nullptr, nullptr,
+            nullptr) != ERROR_SUCCESS) return false;
     return command.c_str() == openCommand();
 }
 
@@ -88,13 +92,17 @@ bool removeFromOpenWith() {
 
 namespace {
 
-/* FBX is the only format that Linux has no type for */
-constexpr const char* FbxType =
+/* The formats that Linux has no type for */
+constexpr const char* MissingTypes =
 R"(<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-fbx">
     <comment>FBX model</comment>
     <glob pattern="*.fbx"/>
+  </mime-type>
+  <mime-type type="application/x-ply">
+    <comment>PLY model</comment>
+    <glob pattern="*.ply"/>
   </mime-type>
 </mime-info>
 )";
@@ -132,7 +140,7 @@ std::string desktopEntry() {
         "Exec=\"" + program + "\" %f\n"
         "Terminal=false\n"
         "Categories=Graphics;3DGraphics;Viewer;\n"
-        "MimeType=model/obj;application/x-fbx;model/gltf-binary;model/gltf+json;model/stl;\n";
+        "MimeType=model/obj;application/x-fbx;model/gltf-binary;model/gltf+json;application/x-ply;model/stl;\n";
 }
 
 bool write(const std::filesystem::path& filename, const std::string& content) {
@@ -167,7 +175,7 @@ bool isInOpenWith() {
 }
 
 bool addToOpenWith() {
-    const bool success = write(typeFile(), FbxType) && write(desktopFile(), desktopEntry());
+    const bool success = write(typeFile(), MissingTypes) && write(desktopFile(), desktopEntry());
     updateDatabases();
     return success;
 }

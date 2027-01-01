@@ -1,6 +1,5 @@
 #include "ObjLoader.h"
 
-#include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -30,19 +29,6 @@ namespace ObjLoader {
 namespace {
 
 using namespace TextReader;
-
-/** @brief Parses an integer, returns @cpp false @ce if @p p doesn't start with one
- *
- * On failure @p p is left untouched, so a caller parsing a fixed number of
- * values stops at the first malformed one instead of resynchronizing.
- */
-bool parseInt(const char*& p, const char* end, std::int32_t& value) {
-    const char* const start = dropWhitespace(p, end);
-    const std::from_chars_result result = std::from_chars(start, end, value);
-    if(result.ec != std::errc{} || result.ptr == start) return false;
-    p = result.ptr;
-    return true;
-}
 
 /** @brief Resolve a 1-based OBJ index
  *

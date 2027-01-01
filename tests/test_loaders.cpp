@@ -65,6 +65,18 @@ bool normalsMatchFaces(const Mesh& mesh) {
     return true;
 }
 
+/** Whether all triangles of a convex mesh around @p center face away from it */
+bool facesPointOutwards(const Mesh& mesh, const Vec3& center) {
+    for(std::size_t i = 0; i != mesh.indices.size(); i += 3) {
+        const Vec3& a = mesh.positions[mesh.indices[i]];
+        const Vec3 face = cross(mesh.positions[mesh.indices[i + 1]] - a,
+                                mesh.positions[mesh.indices[i + 2]] - a);
+        const Vec3 outwards = a - center;
+        if(face.x*outwards.x + face.y*outwards.y + face.z*outwards.z <= 0.0f) return false;
+    }
+    return true;
+}
+
 /** Loads @p path, which has to work and give @p triangles triangles */
 std::optional<Mesh> expectMesh(const std::string& path, std::size_t triangles) {
     std::string error;
@@ -166,6 +178,36 @@ int main(int argc, char** argv) {
         }
     }
 
+    /* The same box four times: as text, in both byte orders and as strips, each with
+       other types and extra properties */
+    for(const char* const name: {"box_ascii.ply", "box_little_endian.ply", "box_big_endian.ply",
+            "box_strips.ply"}) {
+        if(const std::optional<Mesh> mesh = expectMesh(directory + name, 12)) {
+            check(mesh->zUp, name, "has Z pointing up");
+            check(facesPointOutwards(*mesh, {1.0f, 0.5f, 1.5f}), name, "faces point outwards");
+            Vec3 min = mesh->positions[0], max = min;
+            for(const Vec3& position: mesh->positions) {
+                min = ::min(min, position);
+                max = ::max(max, position);
+            }
+            check(length(min) == 0.0f && max.x == 2.0f && max.y == 1.0f && max.z == 3.0f, name,
+                "expected size");
+        }
+    }
+    if(const std::optional<Mesh> mesh = expectMesh(directory + "box_little_endian.ply", 12))
+        check(normalsMatchFaces(*mesh), "box_little_endian.ply", "keeps its normals");
+    if(const std::optional<Mesh> mesh = expectMesh(directory + "box_ascii.ply", 12))
+        check(mesh->textureCoordinates.size() == 8 && mesh->textureCoordinates[2].x == 1.0f &&
+            mesh->textureCoordinates[2].y == 1.0f, "box_ascii.ply", "keeps its UVs");
+    {
+        std::string error;
+        std::uint32_t invalidFaces;
+        const std::optional<Mesh> mesh =
+            ModelLoader::loadModel(directory + "broken_face.ply", error, invalidFaces);
+        check(mesh && mesh->triangleCount() == 1 && invalidFaces == 2, "broken_face.ply",
+            "leaves out and counts the broken faces");
+    }
+
     /* Paths outside of any single 8-bit code page. Copied here rather than
        stored under such a name, which not every archive tool survives. */
     const std::filesystem::path temporary = std::filesystem::temp_directory_path();
@@ -177,7 +219,8 @@ int main(int argc, char** argv) {
         {"model.obj", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.obj", 968},
         {"suzanne_yup.fbx", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.fbx", 968},
         {"scene.glb", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.glb", 41},
-        {"wedge_ascii.stl", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.stl", 8}
+        {"wedge_ascii.stl", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.stl", 8},
+        {"box_ascii.ply", "loader_tests_\xc3\xa9_\xd0\xb6_\xe6\xa8\xa1.ply", 12}
     };
     for(const auto& i: unicode) {
         const std::filesystem::path copy = temporary/std::filesystem::u8path(i.copy);
@@ -189,15 +232,18 @@ int main(int argc, char** argv) {
         std::filesystem::remove(copy, errorCode);
     }
 
-    for(const char* const extension: {"obj", "fbx", "glb", "gltf", "stl"})
+    for(const char* const extension: {"obj", "fbx", "glb", "gltf", "ply", "stl"})
         expectError(directory + "does_not_exist." + extension, "annot");
     expectError(directory + "missing_bin.gltf", "not_there.bin is missing");
     expectError(directory + "draco.gltf", "KHR_draco_mesh_compression");
+    expectError(directory + "point_cloud.ply", "point cloud");
+    expectError(directory + "splats.ply", "Gaussian splats");
     /* No known format */
     expectError(directory + "README.md", "No faces");
 
     for(const char* const name: {"mixed_attributes.obj", "uneven_scale.fbx", "suzanne_yup.fbx",
-            "scene.glb", "meshopt_cube.glb", "wedge_binary.stl", "wedge_ascii.stl"})
+            "scene.glb", "meshopt_cube.glb", "wedge_binary.stl", "wedge_ascii.stl", "box_ascii.ply",
+            "box_little_endian.ply", "box_big_endian.ply", "box_strips.ply"})
         damage(std::filesystem::u8path(directory + name), temporary);
 
     if(failures) std::printf("%d checks failed\n", failures);

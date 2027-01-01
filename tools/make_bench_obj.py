@@ -13,6 +13,8 @@ Produces:
     tris_100k.obj         ~317 x 317 quads as triangles, v only (7.0 MB)
     grid_1m_quads.glb     the same grid as indexed triangles  (48 MB)
     grid_1m_quads.stl     the same as loose triangles         (100 MB)
+    grid_1m_quads.ply     the same as a binary PLY without normals (38 MB)
+    grid_1m_quads_ascii.ply  the same as text                 (74 MB)
 
 The files are gitignored (see the note in `test_geometry/README.md`);
 `tools/make_bench_blend.py` adds a realistic Blender export on top of these.
@@ -159,7 +161,8 @@ def write_scan(path, triangles):
 
 def write_binary_grid(path, cells):
     """The same number of triangles as write_grid(), as an indexed GLB with
-    normals or, with the .stl extension, as a binary STL."""
+    normals or, with the .stl or .ply extension, as a binary STL or PLY. A name
+    ending with _ascii.ply gives a text PLY."""
     side = cells + 1
     points = [struct.pack('<3f', x / cells * 2.0 - 1.0, y / cells * 2.0 - 1.0,
                           0.1 * math.sin(x * 0.05) * math.cos(y * 0.05))
@@ -173,6 +176,21 @@ def write_binary_grid(path, cells):
             f.write(b'grid'.ljust(80) + struct.pack('<I', len(triangles)))
             for a, b, c in triangles:
                 f.write(bytes(12) + points[a] + points[b] + points[c] + bytes(2))
+            return
+
+        if path.endswith('.ply'):
+            ascii = path.endswith('_ascii.ply')
+            f.write(('ply\nformat %s 1.0\nelement vertex %d\n'
+                     'property float x\nproperty float y\nproperty float z\n'
+                     'element face %d\nproperty list uchar int vertex_indices\nend_header\n' % (
+                         'ascii' if ascii else 'binary_little_endian',
+                         len(points), len(triangles))).encode())
+            if ascii:
+                f.writelines(b'%.6f %.6f %.6f\n' % struct.unpack('<3f', p) for p in points)
+                f.writelines(b'3 %d %d %d\n' % t for t in triangles)
+            else:
+                f.writelines(points)
+                f.writelines(struct.pack('<B3i', 3, *t) for t in triangles)
             return
 
         count = len(points)
@@ -213,6 +231,8 @@ def main():
         ('tris_100k.obj', lambda p: write_triangles(p, 317)),
         ('grid_1m_quads.glb', lambda p: write_binary_grid(p, 1000)),
         ('grid_1m_quads.stl', lambda p: write_binary_grid(p, 1000)),
+        ('grid_1m_quads.ply', lambda p: write_binary_grid(p, 1000)),
+        ('grid_1m_quads_ascii.ply', lambda p: write_binary_grid(p, 1000)),
     ]
 
     for name, job in jobs:

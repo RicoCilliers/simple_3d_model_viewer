@@ -1,11 +1,13 @@
 #ifndef Simple3dModelViewer_TextReader_h
 #define Simple3dModelViewer_TextReader_h
 /*
-    Line reading and tokenizing shared by the text formats, OBJ and ASCII STL.
+    Line reading and tokenizing shared by the text formats, OBJ and ASCII PLY and STL.
     Everything is inline, as it runs in the innermost loops of the loaders.
 */
 
+#include <charconv>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -16,7 +18,7 @@
 
 namespace TextReader {
 
-/* Both formats are plain ASCII: any byte up to and including space separates
+/* All of them are plain ASCII: any byte up to and including space separates
    tokens. Comparing against that instead of calling isspace() keeps the hot
    loops free of locale lookups -- the same trick Blender's importer uses. */
 inline bool isWhitespace(char c) {
@@ -63,6 +65,19 @@ inline bool parseFloat(const char*& p, const char* end, float& value) {
     if(start != end && *start == '+') ++start;
 
     const fast_float::from_chars_result result = fast_float::from_chars(start, end, value);
+    if(result.ec != std::errc{} || result.ptr == start) return false;
+    p = result.ptr;
+    return true;
+}
+
+/** @brief Parses an integer, returns @cpp false @ce if @p p doesn't start with one
+ *
+ * On failure @p p is left untouched, so a caller parsing a fixed number of
+ * values stops at the first malformed one instead of resynchronizing.
+ */
+inline bool parseInt(const char*& p, const char* end, std::int32_t& value) {
+    const char* const start = dropWhitespace(p, end);
+    const std::from_chars_result result = std::from_chars(start, end, value);
     if(result.ec != std::errc{} || result.ptr == start) return false;
     p = result.ptr;
     return true;

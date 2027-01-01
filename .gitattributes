@@ -8,6 +8,7 @@
 *.bin binary
 *.glb binary
 *.png binary
+*.ply binary
 *.stl binary
 *.ico binary
 *.blend binary

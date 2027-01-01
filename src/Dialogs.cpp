@@ -63,7 +63,7 @@ void openFileDialog(GLFWwindow* window) {
     OPENFILENAMEA options{};
     options.lStructSize = sizeof(options);
     options.hwndOwner = glfwGetWin32Window(window);
-    options.lpstrFilter = "3D models\0*.obj;*.fbx;*.glb;*.gltf;*.stl\0All files\0*.*\0";
+    options.lpstrFilter = "3D models\0*.obj;*.fbx;*.glb;*.gltf;*.ply;*.stl\0All files\0*.*\0";
     options.lpstrFile = result;
     options.nMaxFile = sizeof(result);
     options.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
@@ -108,10 +108,10 @@ void openFileDialog(GLFWwindow*) {
         close(ends[0]);
         close(ends[1]);
         execlp("zenity", "zenity", "--file-selection", "--title=Open a 3D model",
-            "--file-filter=3D models | *.obj *.fbx *.glb *.gltf *.stl *.OBJ *.FBX *.GLB *.GLTF *.STL",
+            "--file-filter=3D models | *.obj *.fbx *.glb *.gltf *.ply *.stl *.OBJ *.FBX *.GLB *.GLTF *.PLY *.STL",
             "--file-filter=All files | *", static_cast<char*>(nullptr));
         execlp("kdialog", "kdialog", "--title", "Open a 3D model", "--getopenfilename", ".",
-            "3D models (*.obj *.fbx *.glb *.gltf *.stl *.OBJ *.FBX *.GLB *.GLTF *.STL)",
+            "3D models (*.obj *.fbx *.glb *.gltf *.ply *.stl *.OBJ *.FBX *.GLB *.GLTF *.PLY *.STL)",
             static_cast<char*>(nullptr));
         _exit(NoDialogProgram);
     }

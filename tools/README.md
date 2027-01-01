@@ -6,14 +6,14 @@ Scripts for the assets and for measuring the loaders. None of them is needed to 
 | --- | --- |
 | `make_icon.ps1` | Turns `resources/icon-source.png` into `resources/viewer.ico` and `src/WindowIconData.{h,cpp}`, see `resources/README.md` |
 | `make_font.py` | Turns the characters of a font into `src/FontData.cpp`, see `third_party/README.md` |
-| `make_bench_obj.py` | Generates OBJ, GLB and STL files for the benchmark (~340 MB) |
+| `make_bench_obj.py` | Generates OBJ, GLB, STL and PLY files for the benchmark (~450 MB) |
 | `make_bench_blend.py` | Exports a realistic OBJ with 126k quads from Blender, for the benchmark |
 | `bench_obj.cpp` | The benchmark itself, built as `obj_loader_bench` |
 
 ## Benchmarking the loaders
 
 ```bat
-:: 1. test files, ~340 MB, into test_geometry\ (gitignored)
+:: 1. test files, ~450 MB, into test_geometry\ (gitignored)
 python tools\make_bench_obj.py
 
 :: 2. optional: a real Blender export, test_geometry\suzanne_subd4.obj
@@ -45,6 +45,8 @@ Fastest of several loads on one Windows PC, Release build, with the file already
 | `grid_1m_quads.obj` | 167 MB | 644 ms | 170 MB |
 | `grid_1m_quads.glb` | 48 MB | 58 ms | 117 MB |
 | `grid_1m_quads.stl` | 100 MB | 85 ms | 72 MB |
+| `grid_1m_quads.ply` | 38 MB | 89 ms | 48 MB |
+| `grid_1m_quads_ascii.ply` | 74 MB | 246 ms | 48 MB |
 | `scan_2m_tris.obj` | 234 MB | 978 ms | 372 MB |
 | `grid_2m_quads.obj` | 348 MB | 1356 ms | 339 MB |
 | a real scan, 25M triangles, OBJ | 1.39 GB | 4.8 s | 1.5 GB |
