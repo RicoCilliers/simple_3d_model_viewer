@@ -31,6 +31,7 @@ Drop a model into the window, press `Ctrl+O`, or drop a file onto the program it
 | `Home` or numpad `.` | fit the model into the window |
 | `U` | switch between Y and Z pointing up |
 | `Ctrl+O` | open a file |
+| left and right arrow | previous and next model in the same folder |
 | `F1` | show the controls, press again for the licences |
 | `F2` | add the viewer to the "Open with" menu, press again to remove it |
 | `Esc` | quit |
@@ -38,6 +39,8 @@ Drop a model into the window, press `Ctrl+O`, or drop a file onto the program it
 The middle button works like in Blender.
 
 Files load in the background, so the window stays usable meanwhile. A file that can't be loaded gives a message and leaves the current model alone. If a model has broken faces, they are left out and the window title says how many.
+
+The arrow keys go through the models of a folder by name, and start again at the first one after the last. The view angle stays, and so does the up axis if you switched it with `U`, so models are easy to compare. On Windows, files that are only in the cloud, for example with Dropbox or OneDrive, are skipped because opening them would download them.
 
 From a terminal, pass the file as the first argument:
 
@@ -145,6 +148,7 @@ Some ideas in the OBJ loader come from reading Blender's importer. Blender is GP
 | `TextOverlay`, `FontData`, `HelpText.h` | The on-screen text |
 | `Dialogs` | Error messages and the open dialog |
 | `OpenWith` | The entry in the "Open with" menu |
+| `ModelFolder` | The list of models that the arrow keys go through |
 | `WindowIconData` | The window icon, see `resources/README.md` |
 | `Version.h.in` | The version, filled in from `CMakeLists.txt` |
 

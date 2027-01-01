@@ -11,6 +11,7 @@
     Plus, viewer-specific:
         right mouse button drag      pan
         drop a model file, Ctrl+O    load / replace the model
+        left / right arrow           previous / next model in the folder
         U                            switch between Y and Z pointing up
         numpad . / Home              frame the model (a load does this too)
         F1                           show the controls, then the licences
@@ -22,6 +23,7 @@
 #include "HelpText.h"
 #include "Matrix.h"
 #include "Mesh.h"
+#include "ModelFolder.h"
 #include "ModelLoader.h"
 #include "OpenWith.h"
 #include "PhongShader.h"
@@ -90,6 +92,9 @@ constexpr const char* WindowTitle = "Simple 3D Model Viewer";
 /** A model file being loaded by another thread */
 struct Load {
     std::string filename;
+    /** Position in the folder if the file was reached with the arrow keys, such as
+        " (3 of 12)", otherwise empty */
+    std::string position;
     std::thread thread;
     double startTime;
     /** Set by the thread at the very end, everything below is safe to read then */
@@ -159,8 +164,10 @@ class ModelViewer {
         bool create(GLFWwindow* window);
 
         /** Start loading @p filename. It replaces the current model once that is
-            done, or the user gets to see an error and nothing changes. */
-        void startLoading(const std::string& filename);
+            done, or the user gets to see an error and nothing changes. With a
+            @p position, see @ref Load::position, the camera stays where it is and
+            an error is shown in place of the model. */
+        void startLoading(const std::string& filename, const std::string& position = {});
 
         /** Wait for the file being loaded, but not longer than @p seconds. Returns
             whether it is finished. */
@@ -187,6 +194,9 @@ class ModelViewer {
 
         /** Take over the result of the load that just finished */
         void finishLoading();
+
+        /** Load the next or previous model in the folder */
+        void browse(bool forward);
 
         /** What to show on top of the model, null if nothing */
         const char* overlayText() const;
@@ -221,7 +231,12 @@ class ModelViewer {
 
         /** File being loaded, if any, and the one to go on with after that */
         std::unique_ptr<Load> _load;
-        std::string _nextFilename;
+        std::string _nextFilename, _nextPosition;
+
+        /** File that the arrow keys go on from */
+        std::string _filename;
+        /** Why there is no model, if the arrow keys reached a broken file */
+        std::string _error;
 
         /** Page of the help that is open. The last two confirm what F2 did. */
         enum class Help { None, Controls, Licenses, OpenWithAdded, OpenWithRemoved } _help = Help::None;
@@ -236,6 +251,8 @@ class ModelViewer {
         /** Whether Z points up in the file instead of Y. Not every format says
             so, which is why it can be switched. */
         bool _zUp = false;
+        /** Whether the user switched it, then the arrow keys keep it for the next model */
+        bool _upSwitched = false;
 
         /** Transformation turning the model upright, centering it at origin and
             scaling it into a unit-radius sphere */
@@ -325,16 +342,18 @@ bool ModelViewer::create(GLFWwindow* window) {
     return true;
 }
 
-void ModelViewer::startLoading(const std::string& filename) {
+void ModelViewer::startLoading(const std::string& filename, const std::string& position) {
     /* A load can't be interrupted, so the new one has to wait for it. Loading both
        at the same time could take twice the memory. */
     if(_load) {
         _nextFilename = filename;
+        _nextPosition = position;
         return;
     }
 
     _load = std::make_unique<Load>();
     _load->filename = filename;
+    _load->position = position;
     _load->startTime = glfwGetTime();
     _load->thread = std::thread{[load = _load.get()] {
         run(*load);
@@ -342,7 +361,19 @@ void ModelViewer::startLoading(const std::string& filename) {
         /* Wakes up the main loop */
         glfwPostEmptyEvent();
     }};
-    glfwSetWindowTitle(_window, (std::string{WindowTitle} + " - loading " + filename).c_str());
+    glfwSetWindowTitle(_window, (std::string{WindowTitle} + " - loading " + filename + position).c_str());
+}
+
+void ModelViewer::browse(bool forward) {
+    /* Pressing the key again during a load goes on from the file that is next */
+    const std::string& current = !_nextFilename.empty() ? _nextFilename :
+        _load ? _load->filename : _filename;
+    if(current.empty()) return;
+    if(const std::optional<FolderEntry> next = findNextModel(current, forward)) {
+        _help = Help::None;
+        startLoading(next->filename, " (" + std::to_string(next->position) + " of " +
+            std::to_string(next->count) + ")");
+    }
 }
 
 void ModelViewer::finishLoading() {
@@ -352,7 +383,24 @@ void ModelViewer::finishLoading() {
 
     /* The user has already moved on to another file */
     if(!_nextFilename.empty()) {
-        startLoading(std::exchange(_nextFilename, {}));
+        startLoading(std::exchange(_nextFilename, {}), std::exchange(_nextPosition, {}));
+        return;
+    }
+
+    const bool browsing = !load->position.empty();
+    if(load->mesh || browsing || _filename.empty()) _filename = load->filename;
+    if(load->mesh || browsing)
+        _title = std::string{WindowTitle} + " - " + load->filename + load->position;
+
+    /* A message box would be in the way of going on to the next file. The title has
+       the name already, and the font doesn't have every character. */
+    if(!load->mesh && browsing) {
+        _mesh.reset();
+        _error = load->error;
+        const std::size_t name = _error.find(load->filename);
+        if(name != std::string::npos)
+            _error.replace(name, load->filename.size(), name == 0 ? "This file" : "this file");
+        glfwSetWindowTitle(_window, _title.c_str());
         return;
     }
 
@@ -364,6 +412,7 @@ void ModelViewer::finishLoading() {
         return;
     }
     std::optional<Mesh>& mesh = load->mesh;
+    _error.clear();
 
     /* Upload to the GPU, in place of the previous model. UVs stay on the CPU as
        no shader reads them yet. */
@@ -393,7 +442,6 @@ void ModelViewer::finishLoading() {
         load->filename.c_str(), mesh->positions.size(), mesh->triangleCount(),
         mesh->textureCoordinates.empty() ? "no" : "yes");
 
-    _title = std::string{WindowTitle} + " - " + load->filename;
     /* The loader repairs instead of refusing a file, so say what it had to drop
        -- a partial model shouldn't look like a complete one */
     if(load->invalidFaces)
@@ -402,7 +450,8 @@ void ModelViewer::finishLoading() {
 
     _fileMin = load->min;
     _fileMax = load->max;
-    _zUp = mesh->zUp;
+    if(!browsing) _upSwitched = false;
+    if(!_upSwitched) _zUp = mesh->zUp;
     updateTransform();
     /* Keep the CPU-side data around so e.g. the UV attribute is still readable
        after this function returns; it also doubles as the "is a model loaded"
@@ -411,9 +460,12 @@ void ModelViewer::finishLoading() {
 
     /* Start from the default angle, then fit the model instead of using a fixed
        distance: a cube fills its unit sphere differently from a flat slab, and
-       models come in every shape */
-    _azimuth = 35.0f;
-    _elevation = 20.0f;
+       models come in every shape. The arrow keys keep the angle, which makes it
+       easy to compare models. */
+    if(!browsing) {
+        _azimuth = 35.0f;
+        _elevation = 20.0f;
+    }
     frameModel();
 }
 
@@ -512,6 +564,7 @@ const char* ModelViewer::overlayText() const {
     if(_help == Help::OpenWithAdded) return OpenWithAddedText;
     if(_help == Help::OpenWithRemoved) return OpenWithRemovedText;
     if(_load) return glfwGetTime() - _load->startTime >= LoadingTextDelay ? "Loading..." : nullptr;
+    if(!_error.empty()) return _error.c_str();
     if(!_mesh) return "Drop a 3D model here, or press Ctrl + O to open one.\n\n"
         "F1 shows the controls.\n"
         "F2 adds the viewer to the \"Open with\" menu, or removes it.";
@@ -542,6 +595,8 @@ void ModelViewer::keyPressed(int key, int modifiers) {
        both fit the whole model */
     if(key == GLFW_KEY_HOME || key == GLFW_KEY_KP_DECIMAL) {
         frameModel();
+    } else if(key == GLFW_KEY_LEFT || key == GLFW_KEY_RIGHT) {
+        browse(key == GLFW_KEY_RIGHT);
     } else if(key == GLFW_KEY_F1) {
         _help = _help == Help::Controls ? Help::Licenses :
             _help == Help::Licenses ? Help::None : Help::Controls;
@@ -561,6 +616,7 @@ void ModelViewer::keyPressed(int key, int modifiers) {
         openFileDialog(_window);
     } else if(letter(key) == GLFW_KEY_U && _mesh) {
         _zUp = !_zUp;
+        _upSwitched = true;
         updateTransform();
         frameModel();
     }

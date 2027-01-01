@@ -24,6 +24,9 @@ namespace ModelLoader {
 std::optional<Mesh> loadModel(const std::string& filename, std::string& error,
     std::uint32_t& invalidFaces);
 
+/** @brief Whether @p filename has the extension of a supported format */
+bool isSupported(const std::string& filename);
+
 }  // namespace ModelLoader
 
 #endif

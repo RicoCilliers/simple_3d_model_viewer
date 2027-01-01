@@ -57,4 +57,11 @@ std::optional<Mesh> loadModel(const std::string& filename, std::string& error,
     return mesh;
 }
 
+bool isSupported(const std::string& filename) {
+    const std::string extension = lowercaseExtension(filename);
+    for(const char* const supported: {".obj", ".fbx", ".glb", ".gltf", ".ply", ".stl"})
+        if(extension == supported) return true;
+    return false;
+}
+
 }  // namespace ModelLoader

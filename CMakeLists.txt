@@ -66,12 +66,17 @@ target_include_directories(fast_float INTERFACE third_party/fast_float)
 add_library(loaders STATIC
     src/FbxLoader.cpp
     src/GltfLoader.cpp
+    src/ModelFolder.cpp
     src/ModelLoader.cpp
     src/ObjLoader.cpp
     src/PlyLoader.cpp
     src/StlLoader.cpp)
 target_include_directories(loaders PUBLIC src)
 target_link_libraries(loaders PRIVATE cgltf fast_float meshoptimizer ufbx)
+if(WIN32)
+    # Sorts file names like Explorer does
+    target_link_libraries(loaders PRIVATE shlwapi)
+endif()
 
 # The viewer is a windowed application, otherwise a console opens next to it
 add_executable(model_viewer WIN32

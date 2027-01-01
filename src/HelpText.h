@@ -19,6 +19,7 @@ Home                  fit the model into the window
 U                     switch between Y and Z pointing up
 
 Ctrl + O              open a file, or drop it into the window
+Left, right arrow     previous, next model in the folder
 Esc                   quit
 
 F1                    licences

@@ -8,6 +8,7 @@
     Usage: loader_tests <test_geometry directory>
 */
 
+#include "ModelFolder.h"
 #include "ModelLoader.h"
 
 #include <cmath>
@@ -97,6 +98,46 @@ void expectError(const std::string& path, const char* expected) {
     std::uint32_t invalidFaces;
     check(!ModelLoader::loadModel(path, error, invalidFaces), path, "fails");
     check(error.find(expected) != std::string::npos, path, "explains what is wrong");
+}
+
+/** Goes through a folder in both directions */
+void checkFolder(const std::filesystem::path& temporary) {
+    const std::filesystem::path folder = temporary/std::filesystem::u8path("loader_tests_\xc3\xa9_\xe6\xa8\xa1");
+    std::error_code errorCode;
+    std::filesystem::create_directories(folder/"folder.obj", errorCode);
+    /* In the order they have to come, apart from the last three, which aren't models */
+    const char* const names[]{"10.stl", "a.OBJ", "B.ply", "part2.glb", "part3b.glb", "Part10.gltf",
+        "part0100.fbx", "part2000.obj", "\xd0\xb6.obj", "notes.txt", "scene.bin", "._a.obj"};
+    constexpr std::size_t count = 9;
+    for(const char* const name: names) std::ofstream{folder/std::filesystem::u8path(name)};
+    const auto path = [&folder](const char* name) { return (folder/std::filesystem::u8path(name)).u8string(); };
+
+    for(std::size_t i = 0; i != count; ++i) {
+        const std::size_t after = (i + 1) % count;
+        const std::optional<FolderEntry> next = findNextModel(path(names[i]), true);
+        check(next && next->filename == path(names[after]) && next->position == after + 1 &&
+            next->count == count, names[i], "is followed by the next model");
+        const std::optional<FolderEntry> previous = findNextModel(path(names[after]), false);
+        check(previous && previous->filename == path(names[i]) && previous->position == i + 1, names[i],
+            "is the previous model of the next one");
+    }
+
+    /* Deleted in the meantime */
+    std::filesystem::remove(folder/"B.ply", errorCode);
+    std::optional<FolderEntry> entry = findNextModel(path("B.ply"), true);
+    check(entry && entry->filename == path("part2.glb") && entry->count == count - 1, "B.ply",
+        "goes on after a deleted file");
+    entry = findNextModel(path("B.ply"), false);
+    check(entry && entry->filename == path("a.OBJ"), "B.ply", "goes back from a deleted file");
+
+    for(const char* const name: names) std::filesystem::remove(folder/std::filesystem::u8path(name), errorCode);
+    check(!findNextModel(path("a.OBJ"), true), "a.OBJ", "has no next model in an empty folder");
+    std::ofstream{folder/"a.OBJ"};
+    check(!findNextModel(path("a.OBJ"), true), "a.OBJ", "has no next model when it is alone");
+    std::filesystem::remove(folder/"a.OBJ", errorCode);
+    std::filesystem::remove(folder/"folder.obj", errorCode);
+    std::filesystem::remove(folder, errorCode);
+    check(!findNextModel(path("a.OBJ"), true), "a.OBJ", "has no next model without the folder");
 }
 
 /** Loads cut off and altered copies of @p path. Anything goes but a crash, a hang
@@ -245,6 +286,8 @@ int main(int argc, char** argv) {
             "scene.glb", "meshopt_cube.glb", "wedge_binary.stl", "wedge_ascii.stl", "box_ascii.ply",
             "box_little_endian.ply", "box_big_endian.ply", "box_strips.ply"})
         damage(std::filesystem::u8path(directory + name), temporary);
+
+    checkFolder(temporary);
 
     if(failures) std::printf("%d checks failed\n", failures);
     else std::printf("all loader tests passed\n");
